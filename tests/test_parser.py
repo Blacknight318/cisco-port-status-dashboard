@@ -2,7 +2,7 @@ import json
 import os
 import socket
 import unittest
-from unittest.mock import patch, sentinel
+from unittest.mock import ANY, patch, sentinel
 
 from cryptography.fernet import Fernet
 import paramiko
@@ -13,6 +13,7 @@ from app import (
     category_for,
     command_sequence,
     credential_attempts,
+    main,
     open_shell_with_fallback,
     parse_descriptions,
     parse_interface_status,
@@ -91,6 +92,11 @@ class ParserTests(unittest.TestCase):
         self.assertFalse(valid_interface_name("Gi1/0/7;reload"))
         self.assertFalse(valid_interface_name("A0" + "0" * 1000))
         self.assertFalse(valid_interface_name("Ｇi1/0/7"))
+
+    def test_main_accepts_explicit_listener_host_and_port(self):
+        with patch.dict(os.environ, {"CISCO_DASHBOARD_HOST": "0.0.0.0", "CISCO_DASHBOARD_PORT": "9876"}, clear=False), patch("app.uvicorn.run") as run:
+            main()
+        run.assert_called_once_with(ANY, host="0.0.0.0", port=9876)
 
     def test_credential_attempts_are_primary_then_secondary(self):
         key = Fernet.generate_key()

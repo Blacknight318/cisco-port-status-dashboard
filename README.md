@@ -88,7 +88,12 @@ export CREDENTIALS_ENCRYPTION_KEY='...injected separately...'
 ./run.sh
 ```
 
-Open <http://127.0.0.1:8787>. For remote access, use an encrypted SSH forward to the management host rather than exposing this configuration-capable application broadly.
+Open <http://127.0.0.1:8787>. The service binds to loopback by default. To deliberately expose it to the trusted LAN, set `CISCO_DASHBOARD_HOST=0.0.0.0` before starting; this dashboard has no web authentication, so restrict TCP/8787 at the host firewall to approved management subnets and never expose it to the Internet.
+
+```sh
+export CISCO_DASHBOARD_HOST=0.0.0.0
+./run.sh
+```
 
 ## Native release packages
 
