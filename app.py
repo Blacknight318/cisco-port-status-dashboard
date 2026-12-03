@@ -41,7 +41,19 @@ def application_dir() -> Path:
 BUNDLE_DIR = bundle_dir()
 APP_DIR = application_dir()
 KNOWN_HOSTS = APP_DIR / "known_hosts"
-INTERFACE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]*[0-9][A-Za-z0-9/.-]*$")
+def valid_interface_name(value: str) -> bool:
+    """Validate IOS interface tokens without a backtracking regular expression."""
+    if not 2 <= len(value) <= 64 or not (value[0].isascii() and value[0].isalpha()):
+        return False
+    has_digit = False
+    for character in value:
+        if character.isascii() and character.isdigit():
+            has_digit = True
+        elif not (character.isascii() and (character.isalpha() or character in "-/.")):
+            return False
+    return has_digit
+
+
 PROMPT_RE = re.compile(r"(?m)^[^\r\n]+[>#]\s*$")
 READ_COMMANDS = ("show interfaces status", "show interfaces description", "show mac address-table", "show logging | include %LINK-|%LINEPROTO-", "show power inline")
 DEVICE_LOCKS: dict[str, threading.Lock] = {}
@@ -233,7 +245,7 @@ def parse_descriptions(output: str) -> dict[str, str]:
     result: dict[str, str] = {}
     for line in output.splitlines():
         parts = re.split(r"\s{2,}", line.strip(), maxsplit=3)
-        if len(parts) >= 4 and INTERFACE_RE.fullmatch(parts[0]):
+        if len(parts) >= 4 and valid_interface_name(parts[0]):
             result[canonical_interface(parts[0])] = parts[3].strip()
     return result
 
@@ -266,7 +278,7 @@ def parse_power_inline(output: str) -> dict[str, PoEStatus]:
     result: dict[str, PoEStatus] = {}
     for line in output.splitlines():
         fields = line.split()
-        if len(fields) >= 4 and INTERFACE_RE.fullmatch(fields[0]):
+        if len(fields) >= 4 and valid_interface_name(fields[0]):
             try:
                 watts = float(fields[3])
             except ValueError:
@@ -276,7 +288,7 @@ def parse_power_inline(output: str) -> dict[str, PoEStatus]:
 
 
 def command_sequence(interface: str, action: str) -> tuple[str, str, str, str]:
-    if not INTERFACE_RE.fullmatch(interface):
+    if not valid_interface_name(interface):
         raise HTTPException(400, "Invalid interface name.")
     if action == "bounce_port":
         return "configure terminal", f"interface {interface}", "shutdown", "no shutdown"

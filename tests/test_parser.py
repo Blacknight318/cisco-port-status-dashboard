@@ -19,6 +19,7 @@ from app import (
     parse_link_events,
     parse_mac_address_table,
     parse_power_inline,
+    valid_interface_name,
 )
 
 STATUS_OUTPUT = '''\
@@ -84,6 +85,12 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(command_sequence("Gi1/0/7", "bounce_poe"), ("configure terminal", "interface Gi1/0/7", "power inline never", "power inline auto"))
         with self.assertRaises(Exception):
             command_sequence("Gi1/0/7;reload", "bounce_port")
+
+    def test_interface_name_validation_is_linear_and_length_bounded(self):
+        self.assertTrue(valid_interface_name("Gi1/0/7"))
+        self.assertFalse(valid_interface_name("Gi1/0/7;reload"))
+        self.assertFalse(valid_interface_name("A0" + "0" * 1000))
+        self.assertFalse(valid_interface_name("Ｇi1/0/7"))
 
     def test_credential_attempts_are_primary_then_secondary(self):
         key = Fernet.generate_key()
