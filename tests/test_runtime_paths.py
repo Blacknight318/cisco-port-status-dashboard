@@ -20,7 +20,7 @@ class RuntimePathTests(unittest.TestCase):
             bundle = root / "release" / "_internal"
             with patch.object(dashboard.sys, "frozen", True, create=True), patch.object(dashboard.sys, "executable", str(executable)), patch.object(dashboard.sys, "_MEIPASS", str(bundle), create=True):
                 self.assertEqual(dashboard.bundle_dir(), bundle)
-                self.assertEqual(dashboard.application_dir(), executable.parent)
+                self.assertEqual(dashboard.application_dir(), executable.parent.resolve())
                 self.assertNotEqual(dashboard.bundle_dir(), dashboard.application_dir())
 
 
