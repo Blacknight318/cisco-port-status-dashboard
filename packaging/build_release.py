@@ -18,6 +18,8 @@ APP_NAME = "cisco-port-status-dashboard"
 HELPERS = {
     "encrypt_credential": ROOT / "scripts" / "encrypt_credential.py",
     "enroll_host_key": ROOT / "scripts" / "enroll_host_key.py",
+    "setup_credentials": ROOT / "scripts" / "setup_credentials.py",
+    "enroll_device": ROOT / "scripts" / "enroll_device.py",
 }
 SAFE_FILES = {
     "README.md": "README.md",

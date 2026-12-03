@@ -47,37 +47,30 @@ A single click confirms a maintenance action, per the chosen operating model. It
 
 ## Configure a managed device
 
-1. Copy the examples without committing the resulting files:
+1. For a guided source setup, run `setup_credentials.py` from the repository root. It creates/reuses a separate mode-`600` Fernet-key environment file, prompts for both usernames/passwords without echoing them, and writes encrypted primary/secondary blobs into local `.env`:
 
    ```sh
-   cp devices.json.example devices.json
-   cp .env.example .env
-   chmod 600 devices.json .env
+   python scripts/setup_credentials.py
    ```
 
-2. Edit `devices.json` with each device name and management IP/hostname. Every device uses the same primary and secondary credential entries by default; this supports RADIUS-backed logins with a local fallback.
-
-3. Generate and protect a Fernet key outside this repository. For an interactive shell example:
+   Keep the key file separate from `.env`. Before starting, load the selected key file into the process environment, for example:
 
    ```sh
-   export CREDENTIALS_ENCRYPTION_KEY="$(python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
+   set -a; . ~/.config/cisco-port-status-dashboard/credentials-encryption-key.env; set +a
    ```
 
-   In production, inject the same key through a systemd `EnvironmentFile` with restricted permissions or a Docker secret; do not save it beside `.env`.
-
-4. Encrypt both switch credential payloads and paste the resulting tokens into `.env` as `CISCO_PRIMARY_CREDENTIAL` and `CISCO_SECONDARY_CREDENTIAL`. All managed switches try the primary credential first; the secondary credential is attempted only after an SSH authentication rejection (for example, when that switch cannot reach RADIUS):
+2. Run `enroll_device` to add each named device. It validates existing inventory, resolves the management host, tests TCP/22 reachability, asks for confirmation, and writes `devices.json` atomically with mode `600`. It does not change the switch or automatically trust its SSH host key:
 
    ```sh
-   python scripts/encrypt_credential.py --username radius-dashboard-admin
-   python scripts/encrypt_credential.py --username local-fallback-admin
+   python scripts/enroll_device.py
    ```
 
-5. Enroll and independently verify each switch SSH host key before first use. The current branch requires controlled enrollment and will otherwise reject the host:
+3. Enroll and independently verify each switch SSH host key before first use. The current branch requires controlled enrollment and otherwise rejects the host:
 
    ```sh
-   python scripts/enroll_host_key.py DCO-DIST
+   ./enroll_host_key DCO-DIST
    # Compare the printed SHA256 fingerprint to a trusted console/inventory value.
-   python scripts/enroll_host_key.py DCO-DIST --accept SHA256:EXACT_TRUSTED_VALUE
+   ./enroll_host_key DCO-DIST --accept SHA256:EXACT_TRUSTED_VALUE
    ```
 
 ## Run
@@ -103,9 +96,10 @@ The package's `.env` and `devices.json` are generated from safe templates at bui
 
 1. Extract the archive to a protected management-host directory.
 2. Edit `devices.json` with your named switches.
-3. Set `CREDENTIALS_ENCRYPTION_KEY` in the protected process environment, generate the primary and secondary encrypted credential blobs, and add them to `.env`.
-4. Enroll each switch host key with the packaged `enroll_host_key` helper.
-5. Start with `start-dashboard.sh` on Linux or `start-dashboard.ps1` on Windows.
+3. Run `./setup_credentials` for a guided setup: it creates/reuses a Fernet key in a separate protected key file, prompts for primary and secondary usernames/passwords without echoing passwords, and writes the encrypted credential blobs to `.env`. Before starting, load that separate key file into the process environment.
+4. Run `./enroll_device` to interactively add a name and management host to `devices.json`. It automatically validates the inventory, resolves the host, checks TCP/22 reachability, and writes the file atomically with mode `600`; it does not make switch configuration changes or auto-trust SSH host keys.
+5. Enroll each switch host key with the packaged `enroll_host_key` helper after independently verifying its fingerprint.
+6. Start with `start-dashboard.sh` on Linux or `start-dashboard.ps1` on Windows.
 
 Release archives include a `.sha256` checksum file. Verify it before use. Windows releases are unsigned initially, so SmartScreen/Defender may request operator confirmation.
 

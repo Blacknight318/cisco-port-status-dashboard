@@ -46,7 +46,7 @@ function render(data) {
     const fields = [[port.status, 'state'], [label, 'description'], [port.vlan && `VLAN: ${port.vlan}`], [port.duplex && port.speed ? `${port.duplex} / ${port.speed}` : port.speed], [port.media_type, 'media']];
     card.innerHTML = '<h3></h3>'; card.querySelector('h3').textContent = port.interface;
     fields.filter(([value]) => value).forEach(([value, cls = 'details']) => { const item = document.createElement('div'); item.className = cls; item.textContent = value; card.append(item); });
-    if (port.poe && port.poe.watts > 0) { const power = document.createElement('div'); power.className = 'poe'; power.textContent = `PoE: ${port.poe.watts.toFixed(1)} W (${port.poe.admin}/${port.poe.oper})`; card.append(power); }
+    if (port.poe && port.poe.watts > 0) { const power = document.createElement('div'); power.className = 'poe'; power.textContent = `PoE draw: ${port.poe.watts.toFixed(1)} W (${port.poe.admin}/${port.poe.oper})`; card.append(power); }
     const actions = document.createElement('div'); actions.className = 'actions port-actions';
     actions.append(actionButton('Bounce port', 'bounce_port', port));
     if (port.poe || port.status === 'connected') actions.append(actionButton('Bounce PoE', 'bounce_poe', port));

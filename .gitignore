@@ -20,6 +20,8 @@ known_hosts
 .env.*
 !.env.example
 devices.json
+credentials-encryption-key.env
+*.credentials-key.env
 
 # Editors and operating systems
 .vscode/
