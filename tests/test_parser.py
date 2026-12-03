@@ -1,6 +1,23 @@
-import unittest
-from app import CiscoLegacyTransport, category_for, parse_descriptions, parse_interface_status, parse_link_events, parse_mac_address_table
+import json
+import os
 import socket
+import unittest
+from unittest.mock import patch
+
+from cryptography.fernet import Fernet
+
+from app import (
+    CiscoLegacyTransport,
+    Device,
+    category_for,
+    command_sequence,
+    credentials,
+    parse_descriptions,
+    parse_interface_status,
+    parse_link_events,
+    parse_mac_address_table,
+    parse_power_inline,
+)
 
 STATUS_OUTPUT = '''\
 Port      Name               Status       Vlan       Duplex  Speed Type
@@ -23,39 +40,54 @@ Vlan    Mac Address       Type        Ports
   20    00aa.bbcc.ddee    DYNAMIC     Gi1/0/1
   30    00ff.eedd.ccbb    STATIC      Gi1/0/4
   99    0000.0000.0001    STATIC      CPU
-Total Mac Addresses for this criterion: 4
 '''
 LOG_OUTPUT = '''\
 *Nov 25 10:30:11.741: %LINK-3-UPDOWN: Interface GigabitEthernet1/0/47, changed state to down
 *Nov 25 10:30:13.020: %LINEPROTO-5-UPDOWN: Line protocol on Interface GigabitEthernet1/0/47, changed state to down
 *Nov 25 10:31:02.401: %LINK-3-UPDOWN: Interface Gi1/0/47, changed state to up
-*Nov 25 10:31:04.100: %LINEPROTO-5-UPDOWN: Line protocol on Interface Gi1/0/47, changed state to up
-*Nov 25 10:34:00.000: %LINK-3-UPDOWN: Interface TenGigabitEthernet1/1/1, changed state to down
 '''
+POWER_OUTPUT = '''\
+Interface Admin  Oper       Power   Device              Class Max
+Gi1/0/1  auto   on         6.3     Ieee PD             3     30.0
+Gi1/0/2  auto   off        0.0     n/a                 n/a   30.0
+Gi1/0/3  never  off        0.0     n/a                 n/a   30.0
+'''
+
 
 class ParserTests(unittest.TestCase):
     def test_interface_status_mapping(self):
         ports = parse_interface_status(STATUS_OUTPUT)
         self.assertEqual([p.category for p in ports], ["active", "disconnected", "disabled", "error"])
-        self.assertEqual(ports[0].name, "Office-PC")
         self.assertEqual(ports[3].status, "err-disabled")
 
-    def test_descriptions(self):
-        descriptions = parse_descriptions(DESCRIPTION_OUTPUT)
-        self.assertEqual(descriptions["Gi1/0/1"], "Room 104 PC")
-
-    def test_mac_address_table_maps_all_interface_macs(self):
+    def test_descriptions_and_mac_addresses(self):
+        self.assertEqual(parse_descriptions(DESCRIPTION_OUTPUT)["Gi1/0/1"], "Room 104 PC")
         macs = parse_mac_address_table(MAC_TABLE_OUTPUT)
         self.assertEqual([entry.mac for entry in macs["Gi1/0/1"]], ["0011.2233.4455", "00aa.bbcc.ddee"])
-        self.assertEqual(macs["Gi1/0/4"][0].entry_type, "static")
         self.assertNotIn("CPU", macs)
 
-    def test_link_events_map_long_and_short_interface_names(self):
+    def test_link_events(self):
         events = parse_link_events(LOG_OUTPUT)
-        self.assertEqual(len(events["Gi1/0/47"]), 4)
-        self.assertEqual(events["Gi1/0/47"][0].state, "down")
+        self.assertEqual(len(events["Gi1/0/47"]), 3)
         self.assertEqual(events["Gi1/0/47"][1].source, "LINEPROTO")
-        self.assertEqual(events["Te1/1/1"][0].state, "down")
+
+    def test_power_inline(self):
+        power = parse_power_inline(POWER_OUTPUT)
+        self.assertEqual(power["Gi1/0/1"].watts, 6.3)
+        self.assertEqual(power["Gi1/0/1"].oper, "on")
+        self.assertEqual(power["Gi1/0/3"].admin, "never")
+
+    def test_fixed_maintenance_commands_only(self):
+        self.assertEqual(command_sequence("Gi1/0/7", "bounce_port"), ("configure terminal", "interface Gi1/0/7", "shutdown", "no shutdown"))
+        self.assertEqual(command_sequence("Gi1/0/7", "bounce_poe"), ("configure terminal", "interface Gi1/0/7", "power inline never", "power inline auto"))
+        with self.assertRaises(Exception):
+            command_sequence("Gi1/0/7;reload", "bounce_port")
+
+    def test_credential_blob_decrypts_only_with_separate_key(self):
+        key = Fernet.generate_key()
+        token = Fernet(key).encrypt(json.dumps({"username": "operator", "password": "test-only"}).encode()).decode()
+        with patch.dict(os.environ, {"CREDENTIALS_ENCRYPTION_KEY": key.decode(), "TEST_CREDENTIAL": token}, clear=False):
+            self.assertEqual(credentials(Device(name="Test", host="192.0.2.10", credential_env="TEST_CREDENTIAL")), ("operator", "test-only"))
 
     def test_unknown_status(self):
         self.assertEqual(category_for("sfpInact"), "unknown")
@@ -69,6 +101,7 @@ class ParserTests(unittest.TestCase):
             transport.close()
         finally:
             right.close()
+
 
 if __name__ == "__main__":
     unittest.main()

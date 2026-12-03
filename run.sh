@@ -1,7 +1,9 @@
 #!/usr/bin/env sh
-# Run only on the local machine; the dashboard never binds to a network address.
+# The Fernet key must be injected separately from the encrypted .env blobs.
 set -eu
 cd "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+
+: "${CREDENTIALS_ENCRYPTION_KEY:?Set this via a protected process environment or secret manager.}"
 
 if [ ! -x .venv/bin/python ]; then
   if command -v uv >/dev/null 2>&1; then

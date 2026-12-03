@@ -1,73 +1,53 @@
-"""Read-only Cisco switch-port dashboard.
-Credentials received by this process are transient and never persisted or logged.
-"""
+"""Managed Cisco port dashboard with constrained maintenance actions."""
 from __future__ import annotations
 
 import base64
 import hashlib
-import ipaddress
+import json
+import os
 import re
 import socket
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
 import paramiko
+from cryptography.fernet import Fernet, InvalidToken
+from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 
 BASE_DIR = Path(__file__).resolve().parent
 KNOWN_HOSTS = BASE_DIR / "known_hosts"
-PORT_STATUSES = {"connected", "notconnect", "disabled", "err-disabled", "errdisable"}
-COMMANDS = (
-    "show interfaces status",
-    "show interfaces description",
-    "show mac address-table",
-    "show logging | include %LINK-|%LINEPROTO-",
-)
+INTERFACE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]*[0-9][A-Za-z0-9/.-]*$")
 PROMPT_RE = re.compile(r"(?m)^[^\r\n]+[>#]\s*$")
+READ_COMMANDS = ("show interfaces status", "show interfaces description", "show mac address-table", "show logging | include %LINK-|%LINEPROTO-", "show power inline")
+DEVICE_LOCKS: dict[str, threading.Lock] = {}
+DEVICE_LOCKS_GUARD = threading.Lock()
+load_dotenv(BASE_DIR / ".env")  # encrypted blobs only; key is injected separately
 
 app = FastAPI(title="Cisco Port Status Dashboard", docs_url=None, redoc_url=None)
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 
 
-class CiscoLegacyTransport(paramiko.Transport):
-    """Permit older Cisco group14 SHA-1 KEX without preferring it."""
-
-    def __init__(self, sock, *args, **kwargs):
-        super().__init__(sock, *args, **kwargs)
-        security = self.get_security_options()
-        # Keep Paramiko's modern preference order. Remove group1 entirely and
-        # retain/add only the legacy group14 SHA-1 option needed by older IOS.
-        kex = [name for name in security.kex if name != "diffie-hellman-group1-sha1"]
-        if "diffie-hellman-group14-sha1" not in kex:
-            kex.append("diffie-hellman-group14-sha1")
-        security.kex = tuple(kex)
-
-
-class ConnectionRequest(BaseModel):
+class Device(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
     host: str = Field(min_length=1, max_length=253)
-    primary_username: str = Field(min_length=1, max_length=128)
-    primary_password: str = Field(min_length=1, max_length=512)
-    secondary_username: str = Field(default="", max_length=128)
-    secondary_password: str = Field(default="", max_length=512)
-    trust_fingerprint: str | None = Field(default=None, max_length=128)
+    credential_env: str = Field(pattern=r"^[A-Z][A-Z0-9_]*$")
 
-    @field_validator("host")
-    @classmethod
-    def valid_host(cls, value: str) -> str:
-        host = value.strip()
-        if not host or any(c.isspace() for c in host) or "/" in host or "\\" in host:
-            raise ValueError("Enter a valid IP address or hostname")
-        try:
-            ipaddress.ip_address(host)
-        except ValueError:
-            if not re.fullmatch(r"[A-Za-z0-9.-]+", host):
-                raise ValueError("Enter a valid IP address or hostname")
-        return host
+
+class Inventory(BaseModel):
+    devices: list[Device]
+
+
+class PoEStatus(BaseModel):
+    admin: str
+    oper: str
+    watts: float
 
 
 class MacAddress(BaseModel):
@@ -92,173 +72,82 @@ class Port(BaseModel):
     speed: str = ""
     media_type: str = ""
     description: str = ""
+    poe: PoEStatus | None = None
     mac_addresses: list[MacAddress] = Field(default_factory=list)
     link_events: list[LinkEvent] = Field(default_factory=list)
 
 
-def fingerprint(key: paramiko.PKey) -> str:
-    digest = hashlib.sha256(key.asbytes()).digest()
-    return "SHA256:" + base64.b64encode(digest).decode().rstrip("=")
+class ActionRequest(BaseModel):
+    device: str = Field(min_length=1, max_length=80)
+    interface: str = Field(min_length=2, max_length=64)
+    action: Literal["bounce_port", "bounce_poe"]
+    confirmed: bool
 
 
-def category_for(status: str) -> str:
-    normalized = status.lower()
-    if normalized == "connected":
-        return "active"
-    if normalized == "notconnect":
-        return "disconnected"
-    if normalized == "disabled":
-        return "disabled"
-    if normalized in {"err-disabled", "errdisable"}:
-        return "error"
-    return "unknown"
-
-
-def parse_interface_status(output: str) -> list[Port]:
-    ports: list[Port] = []
-    for raw_line in output.splitlines():
-        line = raw_line.rstrip()
-        if not line or line.lstrip().startswith(("Port ", "----", "Load for", "Time source")):
-            continue
-        match = re.match(
-            r"^(?P<interface>\S+)\s*(?P<before>.*?)\s+(?P<status>connected|notconnect|disabled|err-disabled|errdisable)\b(?P<after>.*)$",
-            line.strip(),
-            flags=re.IGNORECASE,
-        )
-        if not match:
-            continue
-        interface = match.group("interface")
-        name = match.group("before").strip()
-        remaining = match.group("after").split()
-        status = match.group("status").lower()
-        ports.append(Port(
-            interface=interface,
-            name=name,
-            status="err-disabled" if status == "errdisable" else status,
-            category=category_for(status),
-            vlan=remaining[0] if len(remaining) > 0 else "",
-            duplex=remaining[1] if len(remaining) > 1 else "",
-            speed=remaining[2] if len(remaining) > 2 else "",
-            media_type=" ".join(remaining[3:]) if len(remaining) > 3 else "",
-        ))
-    return ports
-
-
-def parse_descriptions(output: str) -> dict[str, str]:
-    descriptions: dict[str, str] = {}
-    for raw_line in output.splitlines():
-        line = raw_line.strip()
-        if not line or line.lower().startswith("interface") or set(line) == {"-"}:
-            continue
-        parts = re.split(r"\s{2,}", line, maxsplit=3)
-        if len(parts) >= 4 and re.match(r"^[A-Za-z]+[\d/.-]+$", parts[0]):
-            descriptions[parts[0]] = parts[3].strip()
-    return descriptions
-
-
-def parse_mac_address_table(output: str) -> dict[str, list[MacAddress]]:
-    """Map conventional IOS/IOS-XE MAC-table records to their interface(s)."""
-    by_interface: dict[str, list[MacAddress]] = {}
-    pattern = re.compile(
-        r"^\s*(?P<vlan>\S+)\s+(?P<mac>(?:[0-9A-Fa-f]{4}[.:]){2}[0-9A-Fa-f]{4})\s+"
-        r"(?P<entry_type>\S+)\s+(?P<interfaces>\S+)\s*$"
-    )
-    for raw_line in output.splitlines():
-        match = pattern.match(raw_line)
-        if not match:
-            continue
-        entry = MacAddress(
-            mac=match.group("mac").lower(),
-            vlan=match.group("vlan"),
-            entry_type=match.group("entry_type").lower(),
-        )
-        # IOS can list multiple output interfaces in one record; map each one.
-        for interface in match.group("interfaces").split(","):
-            interface = interface.strip()
-            if interface and interface.lower() not in {"cpu", "router"}:
-                by_interface.setdefault(interface, []).append(entry)
-    return by_interface
+class CiscoLegacyTransport(paramiko.Transport):
+    """Permit legacy group14 SHA-1 but refuse obsolete group1."""
+    def __init__(self, sock, *args, **kwargs):
+        super().__init__(sock, *args, **kwargs)
+        security = self.get_security_options()
+        kex = [item for item in security.kex if item != "diffie-hellman-group1-sha1"]
+        if "diffie-hellman-group14-sha1" not in kex:
+            kex.append("diffie-hellman-group14-sha1")
+        security.kex = tuple(kex)
 
 
 def canonical_interface(interface: str) -> str:
-    """Normalize long IOS interface names to the status-table abbreviations."""
     match = re.match(r"(?P<prefix>[A-Za-z-]+)(?P<suffix>[\d/.]+)$", interface.strip().rstrip(","))
     if not match:
         return interface.strip().rstrip(",")
-    prefix = match.group("prefix").lower()
-    abbreviations = {
-        "gigabitethernet": "Gi", "gig": "Gi", "gi": "Gi",
-        "fastethernet": "Fa", "fa": "Fa",
-        "tengigabitethernet": "Te", "tengige": "Te", "te": "Te",
-        "twentyfivegige": "Twe", "twe": "Twe",
-        "fortygige": "Fo", "fo": "Fo",
-        "hundredgige": "Hu", "hu": "Hu",
-        "port-channel": "Po", "po": "Po",
-    }
-    return abbreviations.get(prefix, match.group("prefix")) + match.group("suffix")
+    names = {"gigabitethernet": "Gi", "gig": "Gi", "gi": "Gi", "fastethernet": "Fa", "fa": "Fa", "tengigabitethernet": "Te", "te": "Te", "port-channel": "Po", "po": "Po"}
+    return names.get(match.group("prefix").lower(), match.group("prefix")) + match.group("suffix")
 
 
-def parse_link_events(output: str) -> dict[str, list[LinkEvent]]:
-    """Read LINK/LINEPROTO transitions retained in the switch logging buffer."""
-    by_interface: dict[str, list[LinkEvent]] = {}
-    pattern = re.compile(
-        r"^(?P<timestamp>.*?)%(?P<source>LINK|LINEPROTO)-\d+-UPDOWN:.*?"
-        r"\bInterface\s+(?P<interface>[^,\s]+),\s+changed state to\s+(?P<state>up|down)\b",
-        flags=re.IGNORECASE,
-    )
-    for raw_line in output.splitlines():
-        match = pattern.search(raw_line)
-        if not match:
-            continue
-        interface = canonical_interface(match.group("interface"))
-        event = LinkEvent(
-            timestamp=match.group("timestamp").strip().rstrip(":"),
-            source=match.group("source").upper(),
-            state=match.group("state").lower(),
-        )
-        by_interface.setdefault(interface, []).append(event)
-    return by_interface
+def category_for(status: str) -> str:
+    return {"connected": "active", "notconnect": "disconnected", "disabled": "disabled", "err-disabled": "error", "errdisable": "error"}.get(status.lower(), "unknown")
 
 
-def unknown_host_response(host: str, port: int = 22) -> None:
+def inventory() -> Inventory:
     try:
-        raw = socket.create_connection((host, port), timeout=8)
-        transport = CiscoLegacyTransport(raw)
-        transport.start_client(timeout=8)
-        remote_key = transport.get_remote_server_key()
-        key_fingerprint = fingerprint(remote_key)
-        transport.close()
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail="Unable to retrieve the switch SSH host key. Verify the address and network path.") from exc
-    raise HTTPException(status_code=409, detail={
-        "code": "unknown_host_key",
-        "message": "Confirm this SSH host-key fingerprint before connecting.",
-        "fingerprint": key_fingerprint,
-    })
+        result = Inventory.model_validate_json((BASE_DIR / "devices.json").read_text())
+    except (OSError, ValueError) as exc:
+        raise HTTPException(503, "Device inventory is missing or invalid.") from exc
+    if len({item.name for item in result.devices}) != len(result.devices):
+        raise HTTPException(503, "Device inventory has duplicate names.")
+    return result
 
 
-def add_known_host(host: str, expected_fingerprint: str) -> None:
+def device_named(name: str) -> Device:
+    for device in inventory().devices:
+        if device.name == name:
+            return device
+    raise HTTPException(404, "Unknown managed device.")
+
+
+def credentials(device: Device) -> tuple[str, str]:
+    token, key = os.getenv(device.credential_env), os.getenv("CREDENTIALS_ENCRYPTION_KEY")
+    if not token or not key:
+        raise HTTPException(503, "Dashboard credentials are not configured.")
     try:
-        raw = socket.create_connection((host, 22), timeout=8)
-        transport = CiscoLegacyTransport(raw)
-        transport.start_client(timeout=8)
-        key = transport.get_remote_server_key()
-        observed = fingerprint(key)
-        transport.close()
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail="Unable to verify the switch SSH host key.") from exc
-    if observed != expected_fingerprint:
-        raise HTTPException(status_code=409, detail="SSH host key changed during confirmation; connection cancelled.")
-    host_keys = paramiko.HostKeys()
-    if KNOWN_HOSTS.exists():
-        host_keys.load(str(KNOWN_HOSTS))
-    host_keys.add(host, key.get_name(), key)
-    host_keys.save(str(KNOWN_HOSTS))
-    KNOWN_HOSTS.chmod(0o600)
+        payload = json.loads(Fernet(key.encode()).decrypt(token.encode()).decode())
+        username, password = payload["username"], payload["password"]
+        if not isinstance(username, str) or not username or not isinstance(password, str) or not password:
+            raise ValueError
+        return username, password
+    except (InvalidToken, ValueError, KeyError, json.JSONDecodeError) as exc:
+        raise HTTPException(503, "Dashboard credentials could not be decrypted.") from exc
+
+
+def fingerprint(key: paramiko.PKey) -> str:
+    return "SHA256:" + base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode().rstrip("=")
+
+
+def require_trusted_host(host: str) -> None:
+    if not KNOWN_HOSTS.exists() or host not in paramiko.HostKeys(str(KNOWN_HOSTS)):
+        raise HTTPException(409, "SSH host key is not trusted. Add it through the controlled host-key enrollment procedure before using this device.")
 
 
 def read_until_prompt(channel: paramiko.Channel, timeout: float = 25) -> str:
-    """Read a Cisco interactive shell until its normal user/enable prompt."""
     chunks: list[bytes] = []
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -275,36 +164,91 @@ def read_until_prompt(channel: paramiko.Channel, timeout: float = 25) -> str:
     raise TimeoutError("Timed out waiting for the Cisco SSH prompt")
 
 
-def collect(host: str, username: str, password: str) -> tuple[str, str, str, str]:
+def open_shell(device: Device, username: str, password: str) -> tuple[paramiko.SSHClient, paramiko.Channel]:
+    require_trusted_host(device.host)
     client = paramiko.SSHClient()
-    if KNOWN_HOSTS.exists():
-        client.load_host_keys(str(KNOWN_HOSTS))
+    client.load_host_keys(str(KNOWN_HOSTS))
     client.set_missing_host_key_policy(paramiko.RejectPolicy())
-    try:
-        client.connect(
-            hostname=host, port=22, username=username, password=password,
-            timeout=10, banner_timeout=10, auth_timeout=10,
-            look_for_keys=False, allow_agent=False,
-            transport_factory=CiscoLegacyTransport,
-        )
-        # Older IOS SSH servers may close exec channels but support an
-        # interactive shell. One shell also prevents command-by-command logins.
-        channel = client.invoke_shell(width=200, height=1000)
-        read_until_prompt(channel)
-        channel.send("terminal length 0\n")
-        read_until_prompt(channel)
-        output: dict[str, str] = {}
-        for command in COMMANDS:
-            channel.send(command + "\n")
-            output[command] = read_until_prompt(channel)
-        return (
-            output["show interfaces status"],
-            output["show interfaces description"],
-            output["show mac address-table"],
-            output["show logging | include %LINK-|%LINEPROTO-"],
-        )
-    finally:
-        client.close()
+    client.connect(hostname=device.host, username=username, password=password, timeout=10, banner_timeout=10, auth_timeout=10, look_for_keys=False, allow_agent=False, transport_factory=CiscoLegacyTransport)
+    channel = client.invoke_shell(width=200, height=1000)
+    read_until_prompt(channel)
+    channel.send("terminal length 0\n")
+    read_until_prompt(channel)
+    return client, channel
+
+
+def command(channel: paramiko.Channel, value: str, timeout: float = 25) -> str:
+    channel.send(value + "\n")
+    return read_until_prompt(channel, timeout)
+
+
+def parse_interface_status(output: str) -> list[Port]:
+    result: list[Port] = []
+    for line in output.splitlines():
+        match = re.match(r"^(?P<interface>\S+)\s*(?P<before>.*?)\s+(?P<status>connected|notconnect|disabled|err-disabled|errdisable)\b(?P<after>.*)$", line.strip(), re.I)
+        if match:
+            after, status = match.group("after").split(), match.group("status").lower()
+            result.append(Port(interface=match.group("interface"), name=match.group("before").strip(), status="err-disabled" if status == "errdisable" else status, category=category_for(status), vlan=after[0] if len(after) > 0 else "", duplex=after[1] if len(after) > 1 else "", speed=after[2] if len(after) > 2 else "", media_type=" ".join(after[3:])))
+    return result
+
+
+def parse_descriptions(output: str) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for line in output.splitlines():
+        parts = re.split(r"\s{2,}", line.strip(), maxsplit=3)
+        if len(parts) >= 4 and INTERFACE_RE.fullmatch(parts[0]):
+            result[canonical_interface(parts[0])] = parts[3].strip()
+    return result
+
+
+def parse_mac_address_table(output: str) -> dict[str, list[MacAddress]]:
+    result: dict[str, list[MacAddress]] = {}
+    pattern = re.compile(r"^\s*(?P<vlan>\S+)\s+(?P<mac>(?:[0-9A-Fa-f]{4}[.:]){2}[0-9A-Fa-f]{4})\s+(?P<kind>\S+)\s+(?P<interfaces>\S+)\s*$")
+    for line in output.splitlines():
+        match = pattern.match(line)
+        if match:
+            entry = MacAddress(mac=match.group("mac").lower(), vlan=match.group("vlan"), entry_type=match.group("kind").lower())
+            for interface in match.group("interfaces").split(","):
+                interface = canonical_interface(interface)
+                if interface.lower() not in {"cpu", "router"}:
+                    result.setdefault(interface, []).append(entry)
+    return result
+
+
+def parse_link_events(output: str) -> dict[str, list[LinkEvent]]:
+    result: dict[str, list[LinkEvent]] = {}
+    pattern = re.compile(r"^(?P<time>.*?)%(?P<source>LINK|LINEPROTO)-\d+-UPDOWN:.*?\bInterface\s+(?P<interface>[^,\s]+),\s+changed state to\s+(?P<state>up|down)\b", re.I)
+    for line in output.splitlines():
+        match = pattern.search(line)
+        if match:
+            result.setdefault(canonical_interface(match.group("interface")), []).append(LinkEvent(timestamp=match.group("time").strip().rstrip(":"), source=match.group("source").upper(), state=match.group("state").lower()))
+    return result
+
+
+def parse_power_inline(output: str) -> dict[str, PoEStatus]:
+    result: dict[str, PoEStatus] = {}
+    for line in output.splitlines():
+        fields = line.split()
+        if len(fields) >= 4 and INTERFACE_RE.fullmatch(fields[0]):
+            try:
+                watts = float(fields[3])
+            except ValueError:
+                watts = 0.0
+            result[canonical_interface(fields[0])] = PoEStatus(admin=fields[1].lower(), oper=fields[2].lower(), watts=watts)
+    return result
+
+
+def command_sequence(interface: str, action: str) -> tuple[str, str, str, str]:
+    if not INTERFACE_RE.fullmatch(interface):
+        raise HTTPException(400, "Invalid interface name.")
+    if action == "bounce_port":
+        return "configure terminal", f"interface {interface}", "shutdown", "no shutdown"
+    return "configure terminal", f"interface {interface}", "power inline never", "power inline auto"
+
+
+def locked(device: Device) -> threading.Lock:
+    with DEVICE_LOCKS_GUARD:
+        return DEVICE_LOCKS.setdefault(device.name, threading.Lock())
 
 
 @app.get("/")
@@ -317,48 +261,61 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.post("/api/connect")
-def connect(request: ConnectionRequest) -> dict:
-    # Passwords are used only during this request and deliberately never logged or persisted.
-    if request.trust_fingerprint:
-        add_known_host(request.host, request.trust_fingerprint)
-    elif not KNOWN_HOSTS.exists() or request.host not in paramiko.HostKeys(str(KNOWN_HOSTS)):
-        unknown_host_response(request.host)
+@app.get("/api/devices")
+def devices() -> dict:
+    return {"devices": [{"name": item.name} for item in inventory().devices]}
 
-    attempts = [("primary", request.primary_username, request.primary_password)]
-    if request.secondary_username and request.secondary_password:
-        attempts.append(("secondary", request.secondary_username, request.secondary_password))
 
-    status_output = descriptions_output = mac_table_output = logging_output = None
-    accepted_credential = None
-    for label, username, password in attempts:
+@app.post("/api/connect/{device_name}")
+def connect(device_name: str) -> dict:
+    device = device_named(device_name)
+    username, password = credentials(device)
+    try:
+        client, channel = open_shell(device, username, password)
         try:
-            status_output, descriptions_output, mac_table_output, logging_output = collect(request.host, username, password)
-            accepted_credential = label
-            break
-        except paramiko.AuthenticationException:
-            continue
-        except paramiko.BadHostKeyException as exc:
-            raise HTTPException(status_code=409, detail="SSH host key does not match the saved fingerprint; connection cancelled.") from exc
-        except (paramiko.SSHException, OSError, socket.timeout, EOFError, TimeoutError) as exc:
-            raise HTTPException(status_code=502, detail="SSH connection failed. Verify the address, SSH service, and network path.") from exc
-
-    if status_output is None or descriptions_output is None or mac_table_output is None or logging_output is None:
-        raise HTTPException(status_code=401, detail="Authentication failed with the supplied credentials.")
-
-    descriptions = parse_descriptions(descriptions_output)
-    mac_addresses = parse_mac_address_table(mac_table_output)
-    link_events = parse_link_events(logging_output)
-    ports = parse_interface_status(status_output)
+            output = {item: command(channel, item) for item in READ_COMMANDS}
+        finally:
+            client.close()
+    except HTTPException:
+        raise
+    except (paramiko.AuthenticationException, paramiko.SSHException, OSError, EOFError, TimeoutError) as exc:
+        raise HTTPException(502, "SSH collection failed. Verify host-key enrollment, credentials, privilege, and connectivity.") from exc
+    ports, desc, macs, events, poe = parse_interface_status(output[READ_COMMANDS[0]]), parse_descriptions(output[READ_COMMANDS[1]]), parse_mac_address_table(output[READ_COMMANDS[2]]), parse_link_events(output[READ_COMMANDS[3]]), parse_power_inline(output[READ_COMMANDS[4]])
     for port in ports:
-        port.description = descriptions.get(port.interface, "")
-        port.mac_addresses = mac_addresses.get(port.interface, [])
-        port.link_events = link_events.get(canonical_interface(port.interface), [])
-    counts = {category: sum(p.category == category for p in ports) for category in ("active", "disconnected", "disabled", "error", "unknown")}
-    return {
-        "host": request.host,
-        "refreshed_at": datetime.now(timezone.utc).isoformat(),
-        "accepted_credential": accepted_credential,
-        "counts": counts,
-        "ports": [port.model_dump() for port in ports],
-    }
+        key = canonical_interface(port.interface)
+        port.description, port.mac_addresses, port.link_events = desc.get(key, ""), macs.get(key, []), events.get(key, [])
+        power = poe.get(key)
+        port.poe = power if power and power.admin not in {"never", "off", "disabled"} and power.watts > 0 else None
+    counts = {category: sum(item.category == category for item in ports) for category in ("active", "disconnected", "disabled", "error", "unknown")}
+    return {"device": device.name, "host": device.host, "refreshed_at": datetime.now(timezone.utc).isoformat(), "counts": counts, "ports": [item.model_dump() for item in ports]}
+
+
+@app.post("/api/actions")
+def action(request: ActionRequest) -> dict:
+    if not request.confirmed:
+        raise HTTPException(400, "Confirmation is required.")
+    device = device_named(request.device)
+    lock = locked(device)
+    if not lock.acquire(blocking=False):
+        raise HTTPException(409, "Another maintenance action is in progress on this device.")
+    client = None
+    try:
+        username, password = credentials(device)
+        before, interface, off, on = command_sequence(request.interface, request.action)
+        client, channel = open_shell(device, username, password)
+        command(channel, before); command(channel, interface); command(channel, off)
+        time.sleep(30)
+        output = command(channel, on)
+        if "% Invalid input" in output or "% Incomplete command" in output:
+            raise HTTPException(502, "Switch rejected the restoration command; no further action was attempted.")
+        command(channel, "end")
+    except HTTPException:
+        raise
+    except (paramiko.AuthenticationException, paramiko.SSHException, OSError, EOFError, TimeoutError) as exc:
+        raise HTTPException(502, "Maintenance action failed. Verify host-key enrollment, credentials, privilege, and IOS support.") from exc
+    finally:
+        if client:
+            client.close()
+        lock.release()
+    kind = "Port bounce" if request.action == "bounce_port" else "PoE bounce"
+    return {"message": f"{kind} completed for {request.interface} on {device.name}."}

@@ -1,68 +1,105 @@
-# Cisco Port Status Dashboard — v0.5
+# Cisco Port Status Dashboard — v0.6 development branch
 
-A local, read-only web dashboard for a single Cisco switch. It collects interface status over SSH and maps ports as follows:
+A local dashboard for a defined set of Cisco IOS/IOS-XE switches. It collects per-port status, descriptions, MAC addresses, retained link events, and active Power over Ethernet draw.
 
-- **Green:** `connected`
-- **Yellow:** `notconnect` (enabled but no physical link)
-- **Gray:** `disabled` (administratively disabled)
-- **Red:** `err-disabled`
-- **Blue:** any unrecognized state
+## Features
+
+- Managed-device dropdown driven by `devices.json`; the browser cannot submit an arbitrary host.
+- Each tile shows active PoE delivery when `show power inline` reports an enabled port drawing more than `0 W`.
+- After a successful device selection, the dashboard automatically refreshes status every 60 seconds. It skips a refresh already in progress and pauses while a maintenance action is running.
+- Fixed-command, confirmed maintenance actions per port:
+  - **Bounce port:** `shutdown` → wait 30 seconds → `no shutdown`
+  - **Bounce PoE:** `power inline never` → wait 30 seconds → `power inline auto`
+- A per-device lock allows only one maintenance action at a time.
+- SSH host-key verification remains mandatory. Unknown or changed keys are rejected.
+- Credentials stay server-side. The browser receives neither passwords nor decrypted credential data.
+
+## Important operational effect
+
+Both maintenance controls intentionally interrupt service for at least 30 seconds. A port bounce disconnects the Ethernet link; a PoE bounce removes power from the attached powered device. Use either only after identifying the attached device and confirming the intended interface.
+
+The PoE restore command is deliberately `power inline auto`, as selected for this project. Do not use this dashboard on a port that requires a different persistent PoE mode without first changing the implementation and testing it on that IOS version.
 
 ## Security model
 
-- The service binds only to `127.0.0.1`.
-- Passwords are request-only: they are not saved to disk, browser storage, logs, or exports. The page clears them after each request.
-- A secondary credential is tried only after the primary credential receives an SSH authentication failure.
-- The application accepts only the fixed operational commands in `app.py`; it has no configuration/apply capability.
-- The first SSH connection requires you to verify and explicitly accept the switch host-key fingerprint. Confirm it from a trusted console or inventory source before accepting. Accepted public host keys are stored in the local `known_hosts` file; passwords are never stored.
+- The service binds to `127.0.0.1` by default.
+- Only device names in local `devices.json` are accepted.
+- Interface input is validated and commands are fixed in code; the browser cannot submit an arbitrary IOS command.
+- `known_hosts` is enforced with Paramiko `RejectPolicy`; never bypass a changed host key.
+- `.env` contains **encrypted Fernet credential blobs only** and is ignored by Git.
+- `CREDENTIALS_ENCRYPTION_KEY` is supplied separately through a process environment or secret manager. Do not place it in `.env`, the inventory, Git, or a browser form.
+- The configured switch account must have the privilege required for the listed `show` commands and interface configuration actions. Use an account scoped to these devices if the platform supports it.
+
+A single click confirms a maintenance action, per the chosen operating model. It is not a substitute for access control: keep this dashboard on a trusted management host/network.
 
 ## Requirements
 
-- Python 3.11 or newer
-- Network reachability from the machine running the dashboard to the Cisco switch on TCP/22
-- A Cisco account allowed to run `show interfaces status`, `show interfaces description`, `show mac address-table`, and `show logging | include %LINK-|%LINEPROTO-`
+- Python 3.11 or later
+- Network reachability from the dashboard host to each switch on TCP/22
+- Standard IOS/IOS-XE `show power inline` output
+- A switch account allowed to run:
+  - `show interfaces status`
+  - `show interfaces description`
+  - `show mac address-table`
+  - `show logging | include %LINK-|%LINEPROTO-`
+  - `show power inline`
+  - the fixed interface actions documented above
 
-## Install and run
+## Configure a managed device
 
-Run on the Linux host that can reach the switch. The included startup script creates its own environment, prefers `uv` when available, and binds only to loopback:
+1. Copy the examples without committing the resulting files:
 
-```bash
-cd cisco-port-status-dashboard
+   ```sh
+   cp devices.json.example devices.json
+   cp .env.example .env
+   chmod 600 devices.json .env
+   ```
+
+2. Edit `devices.json` with each device name, management IP/hostname, and its credential environment-variable name.
+
+3. Generate and protect a Fernet key outside this repository. For an interactive shell example:
+
+   ```sh
+   export CREDENTIALS_ENCRYPTION_KEY="$(python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
+   ```
+
+   In production, inject the same key through a systemd `EnvironmentFile` with restricted permissions or a Docker secret; do not save it beside `.env`.
+
+4. Encrypt the switch credential payload and paste the resulting token in `.env` under the variable named by `credential_env`:
+
+   ```sh
+   python scripts/encrypt_credential.py --username dashboard-admin
+   ```
+
+5. Enroll and independently verify each switch SSH host key before first use. The current branch requires controlled enrollment and will otherwise reject the host:
+
+   ```sh
+   python scripts/enroll_host_key.py DCO-DIST
+   # Compare the printed SHA256 fingerprint to a trusted console/inventory value.
+   python scripts/enroll_host_key.py DCO-DIST --accept SHA256:EXACT_TRUSTED_VALUE
+   ```
+
+## Run
+
+```sh
 chmod +x run.sh
+export CREDENTIALS_ENCRYPTION_KEY='...injected separately...'
 ./run.sh
 ```
 
-Open `http://127.0.0.1:8787` in a browser on that host.
+Open <http://127.0.0.1:8787>. For remote access, use an encrypted SSH forward to the management host rather than exposing this configuration-capable application broadly.
 
-To install manually instead, create a Python virtual environment, install `requirements.txt`, and run:
+## Test
 
-```bash
-python -m uvicorn app:app --host 127.0.0.1 --port 8787
+```sh
+.venv/bin/python -m unittest discover -s tests -v
 ```
 
-For a remote workstation, create an encrypted SSH forward to the dashboard host:
+The tests cover IOS status parsing, MAC/link-event mapping, active PoE parsing, fixed maintenance command construction, and legacy Cisco SSH key-exchange compatibility. They do not perform actions against a switch.
 
-```bash
-ssh -N -L 8787:127.0.0.1:8787 your-user@dashboard-host
-```
+## Current limitations
 
-Then open `http://127.0.0.1:8787` locally.
-
-## Test the parser
-
-```bash
-. .venv/bin/activate
-python -m unittest discover -s tests -v
-```
-
-## Current scope and limits
-
-- Each port displays its `show interfaces description` description when present; the shorter status-table name is only used when a description is absent.
-- Each port has a collapsed **MAC addresses (N)** section. Expanding it shows each learned MAC with its VLAN and dynamic/static table type. CPU/router entries are not assigned to physical port cards.
-- Each port has a collapsed **Link events in switch log (N)** section. It maps `%LINK` and `%LINEPROTO` up/down transitions from the currently retained switch log buffer; amber text means matching events were found. This is evidence of link-state transitions, not a persisted or timed flapping alert.
-- The SSH transport supports older IOS devices that require `diffie-hellman-group14-sha1`, while retaining stronger algorithms as preferred and refusing obsolete `diffie-hellman-group1-sha1`.
-- Collection uses one interactive SSH shell because some older IOS releases close Paramiko `exec_command()` channels.
-- Supports one switch at a time.
-- Expects conventional IOS/IOS-XE `show interfaces status` column formatting. Different models/releases may need a parser adjustment; save sanitized command output before making that change.
-- It deliberately has no automatic refresh or saved switch inventory in this first package.
-- It does not accept an enable secret and does not run any configuration commands.
+- This branch supports standard IOS/IOS-XE output, not every Cisco platform or custom command format.
+- It does not persist an audit log yet.
+- It does not support an enable password; the configured switch account must land in a privilege level able to execute the required commands.
+- It deliberately does not offer arbitrary command entry, configuration editing, automatic refresh, or arbitrary host entry.
