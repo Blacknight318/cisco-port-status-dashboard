@@ -6,6 +6,10 @@ __pycache__/
 .pytest_cache/
 .coverage
 htmlcov/
+build/
+dist/
+release/
+*.spec
 
 # Local dashboard state — may identify production switches
 known_hosts

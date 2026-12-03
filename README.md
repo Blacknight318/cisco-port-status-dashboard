@@ -90,17 +90,31 @@ export CREDENTIALS_ENCRYPTION_KEY='...injected separately...'
 
 Open <http://127.0.0.1:8787>. For remote access, use an encrypted SSH forward to the management host rather than exposing this configuration-capable application broadly.
 
+## Native release packages
+
+Tagged releases include a Windows x64 ZIP and a Linux x64 tarball. Each package contains the dashboard executable, bundled Python runtime and dependencies, `_internal/`, `static/`, the credential and host-key helper executables, a ready-to-edit `devices.json`, a ready-to-edit `.env`, and a platform launcher. Python is not required on the target system.
+
+The package's `.env` and `devices.json` are generated from safe templates at build time. They contain no real management IPs, credentials, encrypted credential tokens, Fernet key, or `known_hosts` data. Keep the Fernet key separate from `.env`.
+
+1. Extract the archive to a protected management-host directory.
+2. Edit `devices.json` with your named switches.
+3. Set `CREDENTIALS_ENCRYPTION_KEY` in the protected process environment, generate the primary and secondary encrypted credential blobs, and add them to `.env`.
+4. Enroll each switch host key with the packaged `enroll_host_key` helper.
+5. Start with `start-dashboard.sh` on Linux or `start-dashboard.ps1` on Windows.
+
+Release archives include a `.sha256` checksum file. Verify it before use. Windows releases are unsigned initially, so SmartScreen/Defender may request operator confirmation.
+
 ## Test
 
 ```sh
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-The tests cover IOS status parsing, MAC/link-event mapping, active PoE parsing, fixed maintenance command construction, and legacy Cisco SSH key-exchange compatibility. They do not perform actions against a switch.
+The tests cover IOS status parsing, MAC/link-event mapping, active PoE parsing, fixed maintenance command construction, credential fallback ordering, runtime paths, and legacy Cisco SSH key-exchange compatibility. They do not perform actions against a switch.
 
 ## Current limitations
 
 - This branch supports standard IOS/IOS-XE output, not every Cisco platform or custom command format.
 - It does not persist an audit log yet.
 - It does not support an enable password; the configured switch account must land in a privilege level able to execute the required commands.
-- It deliberately does not offer arbitrary command entry, configuration editing, automatic refresh, or arbitrary host entry.
+- It deliberately does not offer arbitrary command entry, configuration editing, or arbitrary host entry.

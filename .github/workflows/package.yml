@@ -1,0 +1,108 @@
+name: Package native releases
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: linux-x64
+            archive: tar.gz
+          - os: windows-latest
+            target: windows-x64
+            archive: zip
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install build dependencies
+        run: python -m pip install -r requirements-build.txt
+      - name: Run tests
+        run: python -m unittest discover -s tests -v
+      - name: Build native bundle
+        shell: bash
+        run: python packaging/build_release.py --version "${{ github.ref_type == 'tag' && github.ref_name || format('dev-{0}', github.run_number) }}"
+      - name: Smoke test native bundle (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          stage=$(find release -mindepth 1 -maxdepth 1 -type d | head -n 1)
+          "$stage/cisco-port-status-dashboard" > dashboard.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for _ in {1..20}; do curl --fail --silent http://127.0.0.1:8787/health && break; sleep 1; done
+          curl --fail --silent http://127.0.0.1:8787/ | grep -q 'Cisco Port Status'
+      - name: Smoke test native bundle (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $stage = Get-ChildItem release -Directory | Select-Object -First 1
+          $process = Start-Process -FilePath (Join-Path $stage.FullName 'cisco-port-status-dashboard.exe') -PassThru
+          try {
+            for ($i = 0; $i -lt 20; $i++) {
+              try { if ((Invoke-WebRequest http://127.0.0.1:8787/health -UseBasicParsing).Content -match '"status":"ok"') { break } } catch {}
+              Start-Sleep -Seconds 1
+            }
+            $page = (Invoke-WebRequest http://127.0.0.1:8787/ -UseBasicParsing).Content
+            if ($page -notmatch 'Cisco Port Status') { throw 'Packaged dashboard root page did not load.' }
+          } finally { Stop-Process -Id $process.Id -Force }
+      - name: Create Linux archive and checksum
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          stage=$(find release -mindepth 1 -maxdepth 1 -type d | head -n 1)
+          asset="${stage##*/}.tar.gz"
+          tar -C release -czf "$asset" "${stage##*/}"
+          sha256sum "$asset" > "$asset.sha256"
+      - name: Create Windows archive and checksum
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $stage = Get-ChildItem release -Directory | Select-Object -First 1
+          $asset = "$($stage.Name).zip"
+          Compress-Archive -Path $stage.FullName -DestinationPath $asset -CompressionLevel Optimal
+          (Get-FileHash $asset -Algorithm SHA256).Hash.ToLower() + "  " + $asset | Set-Content "$asset.sha256" -NoNewline
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cisco-port-status-dashboard-${{ matrix.target }}
+          path: |
+            cisco-port-status-dashboard-*-${{ matrix.target }}.${{ matrix.archive }}
+            cisco-port-status-dashboard-*-${{ matrix.target }}.${{ matrix.archive }}.sha256
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Verify release checksums
+        run: |
+          cd release-assets
+          sha256sum --check *.sha256
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" release-assets/*.{zip,tar.gz} release-assets/*.sha256 \
+            --title "${{ github.ref_name }}" --generate-notes

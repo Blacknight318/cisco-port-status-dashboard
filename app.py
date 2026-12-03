@@ -7,6 +7,7 @@ import json
 import os
 import re
 import socket
+import sys
 import threading
 import time
 from datetime import datetime, timezone
@@ -14,6 +15,7 @@ from pathlib import Path
 from typing import Literal
 
 import paramiko
+import uvicorn
 from cryptography.fernet import Fernet, InvalidToken
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
@@ -21,17 +23,33 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-BASE_DIR = Path(__file__).resolve().parent
-KNOWN_HOSTS = BASE_DIR / "known_hosts"
+SOURCE_DIR = Path(__file__).resolve().parent
+
+
+def bundle_dir() -> Path:
+    """Directory containing immutable packaged assets or source assets."""
+    return Path(getattr(sys, "_MEIPASS", SOURCE_DIR))
+
+
+def application_dir() -> Path:
+    """Directory for local configuration and known_hosts, never PyInstaller temp data."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return SOURCE_DIR
+
+
+BUNDLE_DIR = bundle_dir()
+APP_DIR = application_dir()
+KNOWN_HOSTS = APP_DIR / "known_hosts"
 INTERFACE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]*[0-9][A-Za-z0-9/.-]*$")
 PROMPT_RE = re.compile(r"(?m)^[^\r\n]+[>#]\s*$")
 READ_COMMANDS = ("show interfaces status", "show interfaces description", "show mac address-table", "show logging | include %LINK-|%LINEPROTO-", "show power inline")
 DEVICE_LOCKS: dict[str, threading.Lock] = {}
 DEVICE_LOCKS_GUARD = threading.Lock()
-load_dotenv(BASE_DIR / ".env")  # encrypted blobs only; key is injected separately
+load_dotenv(APP_DIR / ".env")  # encrypted blobs only; key is injected separately
 
 app = FastAPI(title="Cisco Port Status Dashboard", docs_url=None, redoc_url=None)
-app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
+app.mount("/static", StaticFiles(directory=BUNDLE_DIR / "static"), name="static")
 
 
 class Device(BaseModel):
@@ -110,7 +128,7 @@ def category_for(status: str) -> str:
 
 def inventory() -> Inventory:
     try:
-        result = Inventory.model_validate_json((BASE_DIR / "devices.json").read_text())
+        result = Inventory.model_validate_json((APP_DIR / "devices.json").read_text())
     except (OSError, ValueError) as exc:
         raise HTTPException(503, "Device inventory is missing or invalid.") from exc
     if len({item.name for item in result.devices}) != len(result.devices):
@@ -272,7 +290,7 @@ def locked(device: Device) -> threading.Lock:
 
 @app.get("/")
 def root() -> FileResponse:
-    return FileResponse(BASE_DIR / "static" / "index.html")
+    return FileResponse(BUNDLE_DIR / "static" / "index.html")
 
 
 @app.get("/health")
@@ -336,3 +354,13 @@ def action(request: ActionRequest) -> dict:
         lock.release()
     kind = "Port bounce" if request.action == "bounce_port" else "PoE bounce"
     return {"message": f"{kind} completed for {request.interface} on {device.name}."}
+
+
+def main() -> None:
+    """Entrypoint for the packaged native executable."""
+    port = int(os.getenv("CISCO_DASHBOARD_PORT", "8787"))
+    uvicorn.run(app, host="127.0.0.1", port=port)
+
+
+if __name__ == "__main__":
+    main()
