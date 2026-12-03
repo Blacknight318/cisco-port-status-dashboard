@@ -1,5 +1,5 @@
 import importlib.util
-import json
+import os
 from pathlib import Path
 import socket
 import tempfile
@@ -30,7 +30,8 @@ class SetupHelperTests(unittest.TestCase):
             key = credentials.Fernet.generate_key()
             credentials.write_private_text(path, f"CREDENTIALS_ENCRYPTION_KEY={key.decode()}\n")
             self.assertEqual(credentials.read_key(path), key)
-            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            if os.name != "nt":
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
     def test_inventory_load_and_private_write(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -38,7 +39,8 @@ class SetupHelperTests(unittest.TestCase):
             inventory = {"devices": [{"name": "FM_Gate_20A", "host": "10.10.254.227"}]}
             devices.write_private_json(path, inventory)
             self.assertEqual(devices.load_inventory(path), inventory)
-            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            if os.name != "nt":
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
     def test_device_tcp_verification(self):
         server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)

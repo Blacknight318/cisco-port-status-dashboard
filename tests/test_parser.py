@@ -125,6 +125,7 @@ class ParserTests(unittest.TestCase):
             self.assertNotIn("diffie-hellman-group1-sha1", transport.get_security_options().kex)
             transport.close()
         finally:
+            left.close()
             right.close()
 
 
