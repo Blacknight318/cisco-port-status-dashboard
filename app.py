@@ -37,7 +37,8 @@ app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 class Device(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     host: str = Field(min_length=1, max_length=253)
-    credential_env: str = Field(pattern=r"^[A-Z][A-Z0-9_]*$")
+    primary_credential_env: str = Field(default="CISCO_PRIMARY_CREDENTIAL", pattern=r"^[A-Z][A-Z0-9_]*$")
+    secondary_credential_env: str = Field(default="CISCO_SECONDARY_CREDENTIAL", pattern=r"^[A-Z][A-Z0-9_]*$")
 
 
 class Inventory(BaseModel):
@@ -124,8 +125,8 @@ def device_named(name: str) -> Device:
     raise HTTPException(404, "Unknown managed device.")
 
 
-def credentials(device: Device) -> tuple[str, str]:
-    token, key = os.getenv(device.credential_env), os.getenv("CREDENTIALS_ENCRYPTION_KEY")
+def credential_from_env(env_name: str) -> tuple[str, str]:
+    token, key = os.getenv(env_name), os.getenv("CREDENTIALS_ENCRYPTION_KEY")
     if not token or not key:
         raise HTTPException(503, "Dashboard credentials are not configured.")
     try:
@@ -136,6 +137,14 @@ def credentials(device: Device) -> tuple[str, str]:
         return username, password
     except (InvalidToken, ValueError, KeyError, json.JSONDecodeError) as exc:
         raise HTTPException(503, "Dashboard credentials could not be decrypted.") from exc
+
+
+def credential_attempts(device: Device) -> list[tuple[str, str]]:
+    """Return primary then secondary local/RADIUS-fallback credentials."""
+    return [
+        credential_from_env(device.primary_credential_env),
+        credential_from_env(device.secondary_credential_env),
+    ]
 
 
 def fingerprint(key: paramiko.PKey) -> str:
@@ -175,6 +184,16 @@ def open_shell(device: Device, username: str, password: str) -> tuple[paramiko.S
     channel.send("terminal length 0\n")
     read_until_prompt(channel)
     return client, channel
+
+
+def open_shell_with_fallback(device: Device) -> tuple[paramiko.SSHClient, paramiko.Channel]:
+    """Try the RADIUS-backed credential first, then the local fallback only on auth failure."""
+    for username, password in credential_attempts(device):
+        try:
+            return open_shell(device, username, password)
+        except paramiko.AuthenticationException:
+            continue
+    raise paramiko.AuthenticationException("Both primary and secondary credentials were rejected")
 
 
 def command(channel: paramiko.Channel, value: str, timeout: float = 25) -> str:
@@ -269,9 +288,8 @@ def devices() -> dict:
 @app.post("/api/connect/{device_name}")
 def connect(device_name: str) -> dict:
     device = device_named(device_name)
-    username, password = credentials(device)
     try:
-        client, channel = open_shell(device, username, password)
+        client, channel = open_shell_with_fallback(device)
         try:
             output = {item: command(channel, item) for item in READ_COMMANDS}
         finally:
@@ -300,9 +318,8 @@ def action(request: ActionRequest) -> dict:
         raise HTTPException(409, "Another maintenance action is in progress on this device.")
     client = None
     try:
-        username, password = credentials(device)
         before, interface, off, on = command_sequence(request.interface, request.action)
-        client, channel = open_shell(device, username, password)
+        client, channel = open_shell_with_fallback(device)
         command(channel, before); command(channel, interface); command(channel, off)
         time.sleep(30)
         output = command(channel, on)

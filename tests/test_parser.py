@@ -2,16 +2,18 @@ import json
 import os
 import socket
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, sentinel
 
 from cryptography.fernet import Fernet
+import paramiko
 
 from app import (
     CiscoLegacyTransport,
     Device,
     category_for,
     command_sequence,
-    credentials,
+    credential_attempts,
+    open_shell_with_fallback,
     parse_descriptions,
     parse_interface_status,
     parse_link_events,
@@ -83,11 +85,21 @@ class ParserTests(unittest.TestCase):
         with self.assertRaises(Exception):
             command_sequence("Gi1/0/7;reload", "bounce_port")
 
-    def test_credential_blob_decrypts_only_with_separate_key(self):
+    def test_credential_attempts_are_primary_then_secondary(self):
         key = Fernet.generate_key()
-        token = Fernet(key).encrypt(json.dumps({"username": "operator", "password": "test-only"}).encode()).decode()
-        with patch.dict(os.environ, {"CREDENTIALS_ENCRYPTION_KEY": key.decode(), "TEST_CREDENTIAL": token}, clear=False):
-            self.assertEqual(credentials(Device(name="Test", host="192.0.2.10", credential_env="TEST_CREDENTIAL")), ("operator", "test-only"))
+        primary = Fernet(key).encrypt(json.dumps({"username": "radius-user", "password": "radius-pass"}).encode()).decode()
+        secondary = Fernet(key).encrypt(json.dumps({"username": "local-user", "password": "local-pass"}).encode()).decode()
+        environment = {"CREDENTIALS_ENCRYPTION_KEY": key.decode(), "CISCO_PRIMARY_CREDENTIAL": primary, "CISCO_SECONDARY_CREDENTIAL": secondary}
+        with patch.dict(os.environ, environment, clear=False):
+            device = Device(name="Test", host="192.0.2.10")
+            self.assertEqual(credential_attempts(device), [("radius-user", "radius-pass"), ("local-user", "local-pass")])
+
+    def test_secondary_credential_is_used_only_after_authentication_failure(self):
+        device = Device(name="Test", host="192.0.2.10")
+        with patch("app.credential_attempts", return_value=[("radius", "one"), ("local", "two")]), patch("app.open_shell", side_effect=[paramiko.AuthenticationException(), sentinel.shell]) as open_shell:
+            self.assertIs(open_shell_with_fallback(device), sentinel.shell)
+            self.assertEqual(open_shell.call_args_list[0].args, (device, "radius", "one"))
+            self.assertEqual(open_shell.call_args_list[1].args, (device, "local", "two"))
 
     def test_unknown_status(self):
         self.assertEqual(category_for("sfpInact"), "unknown")

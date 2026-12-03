@@ -2,8 +2,7 @@
   "devices": [
     {
       "name": "DCO-DIST",
-      "host": "192.0.2.10",
-      "credential_env": "CISCO_DASHBOARD_ADMIN"
+      "host": "192.0.2.10"
     }
   ]
 }

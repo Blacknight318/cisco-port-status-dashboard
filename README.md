@@ -55,7 +55,7 @@ A single click confirms a maintenance action, per the chosen operating model. It
    chmod 600 devices.json .env
    ```
 
-2. Edit `devices.json` with each device name, management IP/hostname, and its credential environment-variable name.
+2. Edit `devices.json` with each device name and management IP/hostname. Every device uses the same primary and secondary credential entries by default; this supports RADIUS-backed logins with a local fallback.
 
 3. Generate and protect a Fernet key outside this repository. For an interactive shell example:
 
@@ -65,10 +65,11 @@ A single click confirms a maintenance action, per the chosen operating model. It
 
    In production, inject the same key through a systemd `EnvironmentFile` with restricted permissions or a Docker secret; do not save it beside `.env`.
 
-4. Encrypt the switch credential payload and paste the resulting token in `.env` under the variable named by `credential_env`:
+4. Encrypt both switch credential payloads and paste the resulting tokens into `.env` as `CISCO_PRIMARY_CREDENTIAL` and `CISCO_SECONDARY_CREDENTIAL`. All managed switches try the primary credential first; the secondary credential is attempted only after an SSH authentication rejection (for example, when that switch cannot reach RADIUS):
 
    ```sh
-   python scripts/encrypt_credential.py --username dashboard-admin
+   python scripts/encrypt_credential.py --username radius-dashboard-admin
+   python scripts/encrypt_credential.py --username local-fallback-admin
    ```
 
 5. Enroll and independently verify each switch SSH host key before first use. The current branch requires controlled enrollment and will otherwise reject the host:
