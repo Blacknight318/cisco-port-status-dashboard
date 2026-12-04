@@ -3,3 +3,5 @@ uvicorn[standard]>=0.30,<1.0
 paramiko>=3.5,<4.0
 cryptography>=44,<46
 python-dotenv>=1.0,<2.0
+# FastAPI currently imports the pre-1.46 OpenTelemetry get_logger signature.
+opentelemetry-api>=1.45,<1.46
