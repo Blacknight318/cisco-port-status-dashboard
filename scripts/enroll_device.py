@@ -9,8 +9,34 @@ import socket
 import sys
 import tempfile
 
+import paramiko
+
+from app import CiscoLegacyTransport, KNOWN_HOSTS, fingerprint
+
 APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
 INVENTORY_FILE = APP_DIR / "devices.json"
+
+
+def observe_host_key(host: str):
+    """Read the current SSH server key without authenticating or changing the switch."""
+    raw = socket.create_connection((host, 22), timeout=10)
+    transport = CiscoLegacyTransport(raw)
+    try:
+        transport.start_client(timeout=10)
+        key = transport.get_remote_server_key()
+        return key, fingerprint(key)
+    finally:
+        transport.close()
+
+
+def enroll_host_key(host: str, key) -> None:
+    """Persist an already observed and explicitly accepted SSH server key locally."""
+    host_keys = paramiko.HostKeys()
+    if KNOWN_HOSTS.exists():
+        host_keys.load(str(KNOWN_HOSTS))
+    host_keys.add(host, key.get_name(), key)
+    host_keys.save(str(KNOWN_HOSTS))
+    KNOWN_HOSTS.chmod(0o600)
 
 
 def write_private_json(path: Path, data: dict) -> None:
@@ -60,34 +86,75 @@ def verify_ssh_endpoint(host: str, port: int = 22) -> list[str]:
     raise ValueError("TCP/22 could not be reached (" + "; ".join(errors) + ")")
 
 
-def main() -> None:
+def enroll_one_device() -> bool:
     name = input("Managed device name: ").strip()
-    host = input("Management IP address or hostname: ").strip()
     if not 1 <= len(name) <= 80 or any(character.isspace() or ord(character) < 32 for character in name):
-        raise SystemExit("Device name must be 1-80 visible, non-space characters.")
+        print("Device was not added: name must be 1-80 visible, non-space characters.")
+        return False
+    host = input("Management IP address or hostname: ").strip()
     if not 1 <= len(host) <= 253 or any(character.isspace() or character in "/\\" for character in host):
-        raise SystemExit("Enter a valid management IP address or hostname.")
+        print("Device was not added: enter a valid management IP address or hostname.")
+        return False
 
     try:
         inventory = load_inventory(INVENTORY_FILE)
         reachable_addresses = verify_ssh_endpoint(host)
-    except ValueError as exc:
-        raise SystemExit(f"Device was not added: {exc}") from exc
+        host_key, observed_fingerprint = observe_host_key(host)
+    except (OSError, ValueError, paramiko.SSHException) as exc:
+        print(f"Device was not added: {exc}")
+        return False
 
     devices = inventory["devices"]
     if any(device["name"] == name for device in devices):
-        raise SystemExit(f"Device was not added: {name!r} already exists.")
+        print(f"Device was not added: {name!r} already exists.")
+        return False
     if any(device["host"] == host for device in devices):
-        raise SystemExit(f"Device was not added: {host!r} already exists.")
+        print(f"Device was not added: {host!r} already exists.")
+        return False
 
     print(f"Verified TCP/22 reachability for {host}: {', '.join(reachable_addresses)}")
+    print(f"Observed SSH host-key fingerprint for {name} ({host}): {observed_fingerprint}")
     confirmation = input(f"Add {name} ({host}) to {INVENTORY_FILE.name}? [y/N]: ").strip().lower()
     if confirmation not in {"y", "yes"}:
-        raise SystemExit("No changes made.")
+        print("No changes made.")
+        return False
     devices.append({"name": name, "host": host})
     write_private_json(INVENTORY_FILE, inventory)
-    print(f"Added {name} to {INVENTORY_FILE}. SSH host-key enrollment remains a separate local trust step.")
+    print(f"Added {name} to {INVENTORY_FILE}.")
+
+    choice = input(
+        "Host-key enrollment: [1] confirm independently verified fingerprint, "
+        "[2] paste exact fingerprint, [S] skip [1/2/S]: "
+    ).strip().lower()
+    if choice in {"1", "confirm", "confirmation"}:
+        accepted = input(
+            "I independently verified the displayed fingerprint and want to pin it locally. Continue? [y/N]: "
+        ).strip().lower()
+        if accepted in {"y", "yes"}:
+            enroll_host_key(host, host_key)
+            print("Host key enrolled locally.")
+        else:
+            print("Host key not enrolled.")
+    elif choice in {"2", "paste"}:
+        accepted = input("Paste the independently verified fingerprint: ").strip()
+        if accepted == observed_fingerprint:
+            enroll_host_key(host, host_key)
+            print("Host key enrolled locally.")
+        else:
+            print("Host key not enrolled: pasted fingerprint does not match the observed key.")
+    else:
+        print("Host key not enrolled. Run enroll_host_key later after verifying the fingerprint.")
+    return True
+
+
+def main() -> None:
+    while True:
+        enroll_one_device()
+        more = input("Add another device? [y/N]: ").strip().lower()
+        if more not in {"y", "yes"}:
+            break
 
 
 if __name__ == "__main__":
     main()
+

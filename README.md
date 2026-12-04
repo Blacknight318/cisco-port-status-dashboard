@@ -59,13 +59,13 @@ A single click confirms a maintenance action, per the chosen operating model. It
    set -a; . ~/.config/cisco-port-status-dashboard/credentials-encryption-key.env; set +a
    ```
 
-2. Run `enroll_device` to add each named device. It validates existing inventory, resolves the management host, tests TCP/22 reachability, asks for confirmation, and writes `devices.json` atomically with mode `600`. It does not change the switch or automatically trust its SSH host key:
+2. Run `enroll_device` to add named devices. For each device it validates the existing inventory, resolves the management host, tests TCP/22 reachability, displays the existing SSH host-key fingerprint, asks for confirmation, and writes `devices.json` atomically with mode `600`. You may then either confirm that you independently verified the displayed fingerprint, paste that exact fingerprint, or defer the local host-key pin. After each device, it asks whether to add another:
 
    ```sh
    python scripts/enroll_device.py
    ```
 
-3. Enroll and independently verify each switch SSH host key before first use. The current branch requires controlled enrollment and otherwise rejects the host:
+3. If host-key enrollment was deferred during device enrollment, independently verify the displayed fingerprint and use the standalone helper before first use:
 
    ```sh
    ./enroll_host_key DCO-DIST
@@ -97,8 +97,8 @@ The package's `.env` and `devices.json` are generated from safe templates at bui
 1. Extract the archive to a protected management-host directory.
 2. Edit `devices.json` with your named switches.
 3. Run `./setup_credentials` for a guided setup: it creates/reuses a Fernet key in a separate protected key file, prompts for primary and secondary usernames/passwords without echoing passwords, and writes the encrypted credential blobs to `.env`. Before starting, load that separate key file into the process environment.
-4. Run `./enroll_device` to interactively add a name and management host to `devices.json`. It automatically validates the inventory, resolves the host, checks TCP/22 reachability, and writes the file atomically with mode `600`; it does not make switch configuration changes or auto-trust SSH host keys.
-5. Enroll each switch host key with the packaged `enroll_host_key` helper after independently verifying its fingerprint.
+4. Run `./enroll_device` to interactively add one or more named switches to `devices.json`. For each device it validates the inventory, resolves the host, checks TCP/22 reachability, displays the observed host-key fingerprint, and writes the file atomically with mode `600`. Choose either a single independent-verification confirmation, exact-fingerprint paste, or deferred host-key enrollment; it asks whether to continue with another device after each entry.
+5. If the host key was deferred, enroll it with the packaged `enroll_host_key` helper after independently verifying its fingerprint.
 6. Start with `start-dashboard.sh` on Linux or `start-dashboard.ps1` on Windows.
 
 Release archives include a `.sha256` checksum file. Verify it before use. Windows releases are unsigned initially, so SmartScreen/Defender may request operator confirmation.

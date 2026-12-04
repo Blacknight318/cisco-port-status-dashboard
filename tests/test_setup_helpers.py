@@ -5,6 +5,7 @@ import socket
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -54,6 +55,51 @@ class SetupHelperTests(unittest.TestCase):
             thread.join(timeout=1)
         finally:
             server.close()
+
+    def test_device_enrollment_offers_confirmation_paste_and_multiple_devices(self):
+        with tempfile.TemporaryDirectory() as directory:
+            inventory_path = Path(directory) / "devices.json"
+            known_hosts_path = Path(directory) / "known_hosts"
+            first_key = mock.Mock()
+            first_key.get_name.return_value = "ssh-rsa"
+            second_key = mock.Mock()
+            second_key.get_name.return_value = "ecdsa-sha2-nistp256"
+            host_keys = mock.Mock()
+            host_keys.save.side_effect = lambda path: Path(path).touch()
+            with (
+                mock.patch.object(devices, "INVENTORY_FILE", inventory_path),
+                mock.patch.object(devices, "KNOWN_HOSTS", known_hosts_path),
+                mock.patch.object(devices, "verify_ssh_endpoint", side_effect=[["10.10.254.12"], ["10.10.254.13"]]),
+                mock.patch.object(
+                    devices,
+                    "observe_host_key",
+                    side_effect=[(first_key, "SHA256:first"), (second_key, "SHA256:second")],
+                ),
+                mock.patch.object(devices.paramiko, "HostKeys", return_value=host_keys),
+                mock.patch(
+                    "builtins.input",
+                    side_effect=[
+                        "McCoys", "10.10.254.12", "y", "1", "y", "y",
+                        "Library", "10.10.254.13", "y", "2", "SHA256:second", "n",
+                    ],
+                ),
+            ):
+                devices.main()
+            self.assertEqual(
+                devices.load_inventory(inventory_path),
+                {"devices": [
+                    {"name": "McCoys", "host": "10.10.254.12"},
+                    {"name": "Library", "host": "10.10.254.13"},
+                ]},
+            )
+            self.assertEqual(
+                host_keys.add.call_args_list,
+                [
+                    mock.call("10.10.254.12", "ssh-rsa", first_key),
+                    mock.call("10.10.254.13", "ecdsa-sha2-nistp256", second_key),
+                ],
+            )
+            self.assertEqual(host_keys.save.call_count, 2)
 
 
 if __name__ == "__main__":

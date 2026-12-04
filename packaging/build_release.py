@@ -54,11 +54,10 @@ def main() -> None:
         "--add-data", f"static{separator}static", "app.py")
     shutil.copytree(DIST / APP_NAME, stage, dirs_exist_ok=True)
 
-    # Helpers are one-file executables at the release root. The enrollment helper
-    # also receives static assets because it imports app.py to reuse host-key code.
+    # The host-key helpers import app.py to reuse host-key code, so both need static assets.
     for name, source in HELPERS.items():
         command = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--name", name]
-        if name == "enroll_host_key":
+        if name in {"enroll_host_key", "enroll_device"}:
             command.extend(["--add-data", f"static{separator}static"])
         command.append(str(source.relative_to(ROOT)))
         run(*command)
