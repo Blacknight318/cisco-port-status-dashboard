@@ -13,6 +13,7 @@ release/
 
 # Local dashboard state — may identify production switches
 known_hosts
+credential_preferences.json
 *.log
 
 # Never commit credentials or local configuration

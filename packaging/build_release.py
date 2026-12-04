@@ -26,7 +26,7 @@ SAFE_FILES = {
     ".env": ".env.example",
     "devices.json": "devices.json.example",
 }
-FORBIDDEN_NAMES = {"known_hosts"}
+FORBIDDEN_NAMES = {"known_hosts", "credential_preferences.json"}
 
 
 def run(*args: str) -> None:

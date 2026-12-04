@@ -34,6 +34,15 @@ class SetupHelperTests(unittest.TestCase):
             if os.name != "nt":
                 self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
+    def test_enable_secret_payload_is_encrypted(self):
+        key = credentials.Fernet.generate_key()
+        with mock.patch.object(credentials.getpass, "getpass", side_effect=["enable-secret", "enable-secret"]):
+            token = credentials.enable_secret_payload(credentials.Fernet(key))
+        self.assertEqual(
+            credentials.json.loads(credentials.Fernet(key).decrypt(token.encode()).decode()),
+            {"secret": "enable-secret"},
+        )
+
     def test_inventory_load_and_private_write(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "devices.json"

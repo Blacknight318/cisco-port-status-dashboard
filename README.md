@@ -26,7 +26,8 @@ The PoE restore command is deliberately `power inline auto`, as selected for thi
 - Only device names in local `devices.json` are accepted.
 - Interface input is validated and commands are fixed in code; the browser cannot submit an arbitrary IOS command.
 - `known_hosts` is enforced with Paramiko `RejectPolicy`; never bypass a changed host key.
-- `.env` contains **encrypted Fernet credential blobs only** and is ignored by Git.
+- `.env` contains **encrypted Fernet credential blobs only**—primary login, secondary login, and the enable secret—and is ignored by Git.
+- `credential_preferences.json` is local mode-`600` state that records only which login blob last worked for each device; it contains no usernames, passwords, enable secrets, or Fernet key.
 - `CREDENTIALS_ENCRYPTION_KEY` is supplied separately through a process environment or secret manager. Do not place it in `.env`, the inventory, Git, or a browser form.
 - The configured switch account must have the privilege required for the listed `show` commands and interface configuration actions. Use an account scoped to these devices if the platform supports it.
 
@@ -47,7 +48,7 @@ A single click confirms a maintenance action, per the chosen operating model. It
 
 ## Configure a managed device
 
-1. For a guided source setup, run `setup_credentials.py` from the repository root. It creates/reuses a separate mode-`600` Fernet-key environment file, prompts for both usernames/passwords without echoing them, and writes encrypted primary/secondary blobs into local `.env`:
+1. For a guided source setup, run `setup_credentials.py` from the repository root. It creates/reuses a separate mode-`600` Fernet-key environment file, prompts for both username/password sets and the Cisco enable secret without echoing any secret, then writes encrypted primary, secondary, and enable-secret blobs into local `.env`. After the first successful SSH login for a device, the dashboard records only which login blob worked in a local mode-`600` preference file and tries that one first on later connections:
 
    ```sh
    python scripts/setup_credentials.py
@@ -96,7 +97,7 @@ The package's `.env` and `devices.json` are generated from safe templates at bui
 
 1. Extract the archive to a protected management-host directory.
 2. Edit `devices.json` with your named switches.
-3. Run `./setup_credentials` for a guided setup: it creates/reuses a Fernet key in a separate protected key file, prompts for primary and secondary usernames/passwords without echoing passwords, and writes the encrypted credential blobs to `.env`. Before starting, load that separate key file into the process environment.
+3. Run `./setup_credentials` for a guided setup: it creates/reuses a Fernet key in a separate protected key file, prompts for primary and secondary usernames/passwords plus the Cisco enable secret without echoing secret input, and writes the encrypted blobs to `.env`. Before starting, load that separate key file into the process environment. The dashboard creates a local mode-`600` `credential_preferences.json` file after successful connections, containing only per-device primary/secondary preference—not credentials or secrets.
 4. Run `./enroll_device` to interactively add one or more named switches to `devices.json`. For each device it validates the inventory, resolves the host, checks TCP/22 reachability, displays the observed host-key fingerprint, and writes the file atomically with mode `600`. Choose either a single independent-verification confirmation, exact-fingerprint paste, or deferred host-key enrollment; it asks whether to continue with another device after each entry.
 5. If the host key was deferred, enroll it with the packaged `enroll_host_key` helper after independently verifying its fingerprint.
 6. Start with `start-dashboard.sh` on Linux or `start-dashboard.ps1` on Windows.
@@ -115,5 +116,5 @@ The tests cover IOS status parsing, MAC/link-event mapping, active PoE parsing, 
 
 - This branch supports standard IOS/IOS-XE output, not every Cisco platform or custom command format.
 - It does not persist an audit log yet.
-- It does not support an enable password; the configured switch account must land in a privilege level able to execute the required commands.
+- It requires an encrypted Cisco enable secret and enters privileged EXEC before collecting status or performing the fixed maintenance actions.
 - It deliberately does not offer arbitrary command entry, configuration editing, or arbitrary host entry.

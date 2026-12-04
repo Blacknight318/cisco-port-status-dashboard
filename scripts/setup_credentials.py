@@ -56,6 +56,18 @@ def credential_payload(label: str, fernet: Fernet) -> str:
     return fernet.encrypt(json.dumps({"username": username, "password": password}).encode()).decode()
 
 
+def enable_secret_payload(fernet: Fernet) -> str:
+    secret = getpass.getpass("Enable secret: ")
+    confirmation = getpass.getpass("Confirm enable secret: ")
+    if not secret:
+        raise ValueError("Enable secret cannot be empty")
+    if "\n" in secret or "\r" in secret:
+        raise ValueError("Enable secret cannot contain newlines")
+    if secret != confirmation:
+        raise ValueError("Enable secrets did not match")
+    return fernet.encrypt(json.dumps({"secret": secret}).encode()).decode()
+
+
 def main() -> None:
     suggested = str(DEFAULT_KEY_FILE)
     answer = input(f"Separate Fernet key file [{suggested}]: ").strip()
@@ -78,6 +90,7 @@ def main() -> None:
     try:
         primary = credential_payload("Primary credential", fernet)
         secondary = credential_payload("Secondary credential", fernet)
+        enable_secret = enable_secret_payload(fernet)
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
 
@@ -85,9 +98,10 @@ def main() -> None:
         ENV_FILE,
         "# Encrypted credential blobs only. The Fernet key is stored separately.\n"
         f"CISCO_PRIMARY_CREDENTIAL={primary}\n"
-        f"CISCO_SECONDARY_CREDENTIAL={secondary}\n",
+        f"CISCO_SECONDARY_CREDENTIAL={secondary}\n"
+        f"CISCO_ENABLE_SECRET={enable_secret}\n",
     )
-    print(f"Wrote encrypted primary and secondary credentials to: {ENV_FILE}")
+    print(f"Wrote encrypted primary, secondary, and enable credentials to: {ENV_FILE}")
     print("Before starting the dashboard, load the separate key file into the process environment.")
 
 

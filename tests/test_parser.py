@@ -1,7 +1,10 @@
 import json
 import os
 import socket
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 from unittest.mock import ANY, patch, sentinel
 
 from cryptography.fernet import Fernet
@@ -13,8 +16,11 @@ from app import (
     category_for,
     command_sequence,
     credential_attempts,
+    enable_secret_from_env,
+    enter_enable_mode,
     main,
     open_shell_with_fallback,
+    remember_credential_preference,
     parse_descriptions,
     parse_interface_status,
     parse_link_events,
@@ -98,21 +104,36 @@ class ParserTests(unittest.TestCase):
             main()
         run.assert_called_once_with(ANY, host="0.0.0.0", port=9876)
 
-    def test_credential_attempts_are_primary_then_secondary(self):
+    def test_credential_attempts_remember_last_successful_credential(self):
         key = Fernet.generate_key()
         primary = Fernet(key).encrypt(json.dumps({"username": "radius-user", "password": "radius-pass"}).encode()).decode()
         secondary = Fernet(key).encrypt(json.dumps({"username": "local-user", "password": "local-pass"}).encode()).decode()
         environment = {"CREDENTIALS_ENCRYPTION_KEY": key.decode(), "CISCO_PRIMARY_CREDENTIAL": primary, "CISCO_SECONDARY_CREDENTIAL": secondary}
-        with patch.dict(os.environ, environment, clear=False):
+        with tempfile.TemporaryDirectory() as directory, patch("app.CREDENTIAL_PREFERENCES", Path(directory) / "credential_preferences.json"), patch.dict(os.environ, environment, clear=False):
             device = Device(name="Test", host="192.0.2.10")
-            self.assertEqual(credential_attempts(device), [("radius-user", "radius-pass"), ("local-user", "local-pass")])
+            self.assertEqual(credential_attempts(device), [(0, "radius-user", "radius-pass"), (1, "local-user", "local-pass")])
+            remember_credential_preference(device, 1)
+            self.assertEqual(credential_attempts(device), [(1, "local-user", "local-pass"), (0, "radius-user", "radius-pass")])
+
+    def test_enable_secret_is_encrypted_and_decrypted_separately(self):
+        key = Fernet.generate_key()
+        token = Fernet(key).encrypt(json.dumps({"secret": "enable-secret"}).encode()).decode()
+        with patch.dict(os.environ, {"CREDENTIALS_ENCRYPTION_KEY": key.decode(), "CISCO_ENABLE_SECRET": token}, clear=False):
+            self.assertEqual(enable_secret_from_env(), "enable-secret")
+
+    def test_enable_mode_submits_secret_only_after_password_prompt(self):
+        channel = mock.Mock()
+        with patch("app.read_until_enable_prompt", return_value="Switch>\nPassword:"), patch("app.read_until_prompt", return_value="Switch#"):
+            enter_enable_mode(channel, "enable-secret")
+        self.assertEqual(channel.send.call_args_list, [mock.call(b"enable\n"), mock.call(b"enable-secret\n")])
 
     def test_secondary_credential_is_used_only_after_authentication_failure(self):
         device = Device(name="Test", host="192.0.2.10")
-        with patch("app.credential_attempts", return_value=[("radius", "one"), ("local", "two")]), patch("app.open_shell", side_effect=[paramiko.AuthenticationException(), sentinel.shell]) as open_shell:
+        with patch("app.enable_secret_from_env", return_value="enable-secret"), patch("app.credential_attempts", return_value=[(0, "radius", "one"), (1, "local", "two")]), patch("app.open_shell", side_effect=[paramiko.AuthenticationException(), sentinel.shell]) as open_shell, patch("app.remember_credential_preference") as remember:
             self.assertIs(open_shell_with_fallback(device), sentinel.shell)
-            self.assertEqual(open_shell.call_args_list[0].args, (device, "radius", "one"))
-            self.assertEqual(open_shell.call_args_list[1].args, (device, "local", "two"))
+            self.assertEqual(open_shell.call_args_list[0].args, (device, "radius", "one", "enable-secret"))
+            self.assertEqual(open_shell.call_args_list[1].args, (device, "local", "two", "enable-secret"))
+            remember.assert_called_once_with(device, 1)
 
     def test_unknown_status(self):
         self.assertEqual(category_for("sfpInact"), "unknown")

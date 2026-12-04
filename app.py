@@ -8,6 +8,7 @@ import os
 import re
 import socket
 import sys
+import tempfile
 import threading
 import time
 from datetime import datetime, timezone
@@ -41,6 +42,8 @@ def application_dir() -> Path:
 BUNDLE_DIR = bundle_dir()
 APP_DIR = application_dir()
 KNOWN_HOSTS = APP_DIR / "known_hosts"
+CREDENTIAL_PREFERENCES = APP_DIR / "credential_preferences.json"
+CREDENTIAL_PREFERENCES_LOCK = threading.Lock()
 def valid_interface_name(value: str) -> bool:
     """Validate IOS interface tokens without a backtracking regular expression."""
     if not 2 <= len(value) <= 64 or not (value[0].isascii() and value[0].isalpha()):
@@ -55,6 +58,7 @@ def valid_interface_name(value: str) -> bool:
 
 
 PROMPT_RE = re.compile(r"(?m)^[^\r\n]+[>#]\s*$")
+PRIVILEGED_PROMPT_RE = re.compile(r"(?m)^[^\r\n]+#\s*$")
 READ_COMMANDS = ("show interfaces status", "show interfaces description", "show mac address-table", "show logging | include %LINK-|%LINEPROTO-", "show power inline")
 DEVICE_LOCKS: dict[str, threading.Lock] = {}
 DEVICE_LOCKS_GUARD = threading.Lock()
@@ -169,12 +173,64 @@ def credential_from_env(env_name: str) -> tuple[str, str]:
         raise HTTPException(503, "Dashboard credentials could not be decrypted.") from exc
 
 
-def credential_attempts(device: Device) -> list[tuple[str, str]]:
-    """Return primary then secondary local/RADIUS-fallback credentials."""
-    return [
+def enable_secret_from_env() -> str:
+    token, key = os.getenv("CISCO_ENABLE_SECRET"), os.getenv("CREDENTIALS_ENCRYPTION_KEY")
+    if not token or not key:
+        raise HTTPException(503, "Dashboard enable secret is not configured.")
+    try:
+        payload = json.loads(Fernet(key.encode()).decrypt(token.encode()).decode())
+        secret = payload["secret"]
+        if not isinstance(secret, str) or not secret or "\n" in secret or "\r" in secret:
+            raise ValueError
+        return secret
+    except (InvalidToken, ValueError, KeyError, json.JSONDecodeError) as exc:
+        raise HTTPException(503, "Dashboard enable secret could not be decrypted.") from exc
+
+
+def load_credential_preferences() -> dict[str, int]:
+    try:
+        data = json.loads(CREDENTIAL_PREFERENCES.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, json.JSONDecodeError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {name: index for name, index in data.items() if isinstance(name, str) and index in {0, 1}}
+
+
+def remember_credential_preference(device: Device, index: int) -> None:
+    if index not in {0, 1}:
+        raise ValueError("Credential index must be primary (0) or secondary (1).")
+    with CREDENTIAL_PREFERENCES_LOCK:
+        preferences = load_credential_preferences()
+        if preferences.get(device.name) == index:
+            return
+        preferences[device.name] = index
+        CREDENTIAL_PREFERENCES.parent.mkdir(parents=True, exist_ok=True)
+        fd, temporary_name = tempfile.mkstemp(prefix=".credential_preferences.", dir=CREDENTIAL_PREFERENCES.parent)
+        temporary = Path(temporary_name)
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(preferences, handle, sort_keys=True)
+                handle.write("\n")
+            os.replace(temporary, CREDENTIAL_PREFERENCES)
+            CREDENTIAL_PREFERENCES.chmod(0o600)
+        finally:
+            if temporary.exists():
+                temporary.unlink()
+
+
+def credential_attempts(device: Device) -> list[tuple[int, str, str]]:
+    """Try the last successful credential first, then the other only on auth failure."""
+    credentials = [
         credential_from_env(device.primary_credential_env),
         credential_from_env(device.secondary_credential_env),
     ]
+    preferred = load_credential_preferences().get(device.name, 0)
+    order = (preferred, 1 - preferred)
+    return [(index, *credentials[index]) for index in order]
 
 
 def fingerprint(key: paramiko.PKey) -> str:
@@ -203,26 +259,63 @@ def read_until_prompt(channel: paramiko.Channel, timeout: float = 25) -> str:
     raise TimeoutError("Timed out waiting for the Cisco SSH prompt")
 
 
-def open_shell(device: Device, username: str, password: str) -> tuple[paramiko.SSHClient, paramiko.Channel]:
+def read_until_enable_prompt(channel: paramiko.Channel, timeout: float = 15) -> str:
+    """Wait for an enable password prompt or an already-privileged shell prompt."""
+    chunks: list[bytes] = []
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if channel.recv_ready():
+            chunk = channel.recv(65535)
+            if not chunk:
+                raise EOFError("Switch closed the SSH shell channel")
+            chunks.append(chunk)
+            text = b"".join(chunks).decode("utf-8", errors="replace").replace("\r", "")
+            if "Password:" in text or PRIVILEGED_PROMPT_RE.search(text):
+                return text
+        else:
+            time.sleep(0.1)
+    raise TimeoutError("Timed out waiting for the Cisco enable prompt")
+
+
+def enter_enable_mode(channel: paramiko.Channel, enable_secret: str) -> None:
+    channel.send(b"enable\n")
+    response = read_until_enable_prompt(channel)
+    if PRIVILEGED_PROMPT_RE.search(response):
+        return
+    channel.send((enable_secret + "\n").encode())
+    response = read_until_prompt(channel)
+    if not PRIVILEGED_PROMPT_RE.search(response):
+        raise PermissionError("Cisco enable secret was rejected")
+
+
+def open_shell(device: Device, username: str, password: str, enable_secret: str) -> tuple[paramiko.SSHClient, paramiko.Channel]:
     require_trusted_host(device.host)
     client = paramiko.SSHClient()
     client.load_host_keys(str(KNOWN_HOSTS))
     client.set_missing_host_key_policy(paramiko.RejectPolicy())
     client.connect(hostname=device.host, username=username, password=password, timeout=10, banner_timeout=10, auth_timeout=10, look_for_keys=False, allow_agent=False, transport_factory=CiscoLegacyTransport)
-    channel = client.invoke_shell(width=200, height=1000)
-    read_until_prompt(channel)
-    channel.send("terminal length 0\n")
-    read_until_prompt(channel)
-    return client, channel
+    try:
+        channel = client.invoke_shell(width=200, height=1000)
+        read_until_prompt(channel)
+        enter_enable_mode(channel, enable_secret)
+        channel.send(b"terminal length 0\n")
+        read_until_prompt(channel)
+        return client, channel
+    except Exception:
+        client.close()
+        raise
 
 
 def open_shell_with_fallback(device: Device) -> tuple[paramiko.SSHClient, paramiko.Channel]:
-    """Try the RADIUS-backed credential first, then the local fallback only on auth failure."""
-    for username, password in credential_attempts(device):
+    """Try the last successful credential first; only auth rejection triggers fallback."""
+    enable_secret = enable_secret_from_env()
+    for index, username, password in credential_attempts(device):
         try:
-            return open_shell(device, username, password)
+            shell = open_shell(device, username, password, enable_secret)
         except paramiko.AuthenticationException:
             continue
+        remember_credential_preference(device, index)
+        return shell
     raise paramiko.AuthenticationException("Both primary and secondary credentials were rejected")
 
 
@@ -326,7 +419,7 @@ def connect(device_name: str) -> dict:
             client.close()
     except HTTPException:
         raise
-    except (paramiko.AuthenticationException, paramiko.SSHException, OSError, EOFError, TimeoutError) as exc:
+    except (paramiko.AuthenticationException, paramiko.SSHException, OSError, EOFError, TimeoutError, PermissionError) as exc:
         raise HTTPException(502, "SSH collection failed. Verify host-key enrollment, credentials, privilege, and connectivity.") from exc
     ports, desc, macs, events, poe = parse_interface_status(output[READ_COMMANDS[0]]), parse_descriptions(output[READ_COMMANDS[1]]), parse_mac_address_table(output[READ_COMMANDS[2]]), parse_link_events(output[READ_COMMANDS[3]]), parse_power_inline(output[READ_COMMANDS[4]])
     for port in ports:
@@ -358,7 +451,7 @@ def action(request: ActionRequest) -> dict:
         command(channel, "end")
     except HTTPException:
         raise
-    except (paramiko.AuthenticationException, paramiko.SSHException, OSError, EOFError, TimeoutError) as exc:
+    except (paramiko.AuthenticationException, paramiko.SSHException, OSError, EOFError, TimeoutError, PermissionError) as exc:
         raise HTTPException(502, "Maintenance action failed. Verify host-key enrollment, credentials, privilege, and IOS support.") from exc
     finally:
         if client:
