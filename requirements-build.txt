@@ -1,2 +1,7 @@
+# Fully pinned build closure. Install with --no-deps.
 -r requirements.txt
-pyinstaller>=6.11,<7.0
+altgraph==0.17.5
+packaging==26.4
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.10
+setuptools==84.2.1

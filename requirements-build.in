@@ -1,0 +1,3 @@
+# Direct build-only input. requirements-build.txt is the installable complete closure.
+-r requirements.in
+pyinstaller==6.22.3

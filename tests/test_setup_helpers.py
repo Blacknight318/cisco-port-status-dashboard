@@ -22,6 +22,7 @@ def load_script(name: str):
 
 credentials = load_script("setup_credentials.py")
 devices = load_script("enroll_device.py")
+admin = load_script("dashboard_admin.py")
 
 
 class SetupHelperTests(unittest.TestCase):
@@ -109,6 +110,21 @@ class SetupHelperTests(unittest.TestCase):
                 ],
             )
             self.assertEqual(host_keys.save.call_count, 2)
+    def test_dashboard_admin_routes_subcommands_without_expanding_privilege(self):
+        with (
+            mock.patch.object(admin.setup_credentials, "main") as setup,
+            mock.patch.object(admin.enroll_device, "main") as enroll_device,
+            mock.patch.object(admin.enroll_host_key, "main") as enroll_host_key,
+            mock.patch.object(admin.encrypt_credential, "main") as encrypt_credential,
+        ):
+            admin.main(["setup-credentials"])
+            admin.main(["enroll-device"])
+            admin.main(["enroll-host-key", "DCO-DIST", "--accept", "SHA256:trusted"])
+            admin.main(["encrypt-credential", "--enable-secret"])
+        setup.assert_called_once_with()
+        enroll_device.assert_called_once_with()
+        enroll_host_key.assert_called_once_with(["DCO-DIST", "--accept", "SHA256:trusted"])
+        encrypt_credential.assert_called_once_with(["--enable-secret"])
 
 
 if __name__ == "__main__":

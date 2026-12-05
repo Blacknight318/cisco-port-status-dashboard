@@ -1,0 +1,8 @@
+# Reviewed direct runtime inputs. Regenerate requirements.txt only through a tested dependency update.
+fastapi==0.165.1
+uvicorn==0.55.0
+paramiko==3.5.1
+cryptography==45.0.7
+python-dotenv==1.2.4
+# FastAPI 0.165.x uses the pre-1.46 OpenTelemetry get_logger signature.
+opentelemetry-api==1.45.3
