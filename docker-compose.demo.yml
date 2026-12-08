@@ -57,11 +57,14 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
-    networks: [demo-private]
+    # The edge bridge permits only this service's loopback host publication.
+    # The mock switch never joins it and remains on the internal-only network.
+    networks: [demo-private, demo-edge]
 
 networks:
   demo-private:
     internal: true
+  demo-edge: {}
 
 volumes:
   demo-dashboard-state:

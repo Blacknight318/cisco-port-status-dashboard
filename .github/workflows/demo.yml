@@ -57,7 +57,7 @@ jobs:
           test "$healthy" = 1
           connected=0
           for _ in {1..10}; do
-            if docker compose -f docker-compose.demo.yml exec -T dashboard-demo python -c "import json; from urllib.request import Request, urlopen; request=Request('http://127.0.0.1:8787/api/connect/DEMO-SWITCH', method='POST'); data=json.load(urlopen(request, timeout=30)); assert data['device'] == 'DEMO-SWITCH'; assert len(data['ports']) >= 5"; then
+            if curl --fail --silent --show-error --request POST http://127.0.0.1:8788/api/connect/DEMO-SWITCH > response.json && python -c "import json; data=json.load(open('response.json')); assert data['device'] == 'DEMO-SWITCH'; assert len(data['ports']) >= 5"; then
               connected=1
               break
             fi
