@@ -26,6 +26,7 @@ The PoE restore command is deliberately `power inline auto`, as selected for thi
 - Only device names in local `devices.json` are accepted.
 - Interface input is validated and commands are fixed in code; the browser cannot submit an arbitrary IOS command.
 - `known_hosts` is enforced with Paramiko `RejectPolicy`; never bypass a changed host key.
+- Paramiko is intentionally held at 3.5.1 while the dashboard supports legacy Cisco devices that require `diffie-hellman-group14-sha1` key exchange. This is a temporary compatibility hold, not approval to accept changed host keys or to enable obsolete group1 key exchange. The Paramiko 5.x upgrade must be validated against each managed switch before this hold is removed.
 - `.env` contains **encrypted Fernet credential blobs only**—primary login, secondary login, and the enable secret—and is ignored by Git.
 - `credential_preferences.json` is local mode-`600` state that records only which login blob last worked for each device; it contains no usernames, passwords, enable secrets, or Fernet key.
 - `CREDENTIALS_ENCRYPTION_KEY` is supplied separately through a process environment or secret manager. Do not place it in `.env`, the inventory, Git, or a browser form.
@@ -36,6 +37,7 @@ A single click confirms a maintenance action, per the chosen operating model. It
 ## Requirements
 
 - Python 3.11 or later
+- Install the fully pinned runtime closure with `python -m pip install --no-deps -r requirements.txt`; do not let pip resolve additional packages during normal installation.
 - Network reachability from the dashboard host to each switch on TCP/22
 - Standard IOS/IOS-XE `show power inline` output
 - A switch account allowed to run:
@@ -91,15 +93,15 @@ export CISCO_DASHBOARD_HOST=0.0.0.0
 
 ## Native release packages
 
-Tagged releases include a Windows x64 ZIP and a Linux x64 tarball. Each package contains the dashboard executable, bundled Python runtime and dependencies, `_internal/`, `static/`, the credential and host-key helper executables, a ready-to-edit `devices.json`, a ready-to-edit `.env`, and a platform launcher. Python is not required on the target system.
+Tagged releases include a Windows x64 ZIP and a Linux x64 tarball. Each package contains the dashboard executable, bundled Python runtime and dependencies, `_internal/`, `static/`, one `dashboard-admin` helper executable, a ready-to-edit `devices.json`, a ready-to-edit `.env`, and a platform launcher. Python is not required on the target system.
 
 The package's `.env` and `devices.json` are generated from safe templates at build time. They contain no real management IPs, credentials, encrypted credential tokens, Fernet key, or `known_hosts` data. Keep the Fernet key separate from `.env`.
 
 1. Extract the archive to a protected management-host directory.
 2. Edit `devices.json` with your named switches.
-3. Run `./setup_credentials` for a guided setup: it creates/reuses a Fernet key in a separate protected key file, prompts for primary and secondary usernames/passwords plus the Cisco enable secret without echoing secret input, and writes the encrypted blobs to `.env`. Before starting, load that separate key file into the process environment. The dashboard creates a local mode-`600` `credential_preferences.json` file after successful connections, containing only per-device primary/secondary preference—not credentials or secrets.
-4. Run `./enroll_device` to interactively add one or more named switches to `devices.json`. For each device it validates the inventory, resolves the host, checks TCP/22 reachability, displays the observed host-key fingerprint, and writes the file atomically with mode `600`. Choose either a single independent-verification confirmation, exact-fingerprint paste, or deferred host-key enrollment; it asks whether to continue with another device after each entry.
-5. If the host key was deferred, enroll it with the packaged `enroll_host_key` helper after independently verifying its fingerprint.
+3. Run `./dashboard-admin setup-credentials` for a guided setup: it creates/reuses a Fernet key in a separate protected key file, prompts for primary and secondary usernames/passwords plus the Cisco enable secret without echoing secret input, and writes the encrypted blobs to `.env`. Before starting, load that separate key file into the process environment. The dashboard creates a local mode-`600` `credential_preferences.json` file after successful connections, containing only per-device primary/secondary preference—not credentials or secrets.
+4. Run `./dashboard-admin enroll-device` to interactively add one or more named switches to `devices.json`. For each device it validates the inventory, resolves the host, checks TCP/22 reachability, displays the observed host-key fingerprint, and writes the file atomically with mode `600`. Choose either a single independent-verification confirmation, exact-fingerprint paste, or deferred host-key enrollment; it asks whether to continue with another device after each entry.
+5. If the host key was deferred, enroll it with `./dashboard-admin enroll-host-key DCO-DIST --accept SHA256:EXACT_TRUSTED_VALUE` after independently verifying the fingerprint.
 6. Start with `start-dashboard.sh` on Linux or `start-dashboard.ps1` on Windows.
 
 Release archives include a `.sha256` checksum file. Verify it before use. Windows releases are unsigned initially, so SmartScreen/Defender may request operator confirmation.
