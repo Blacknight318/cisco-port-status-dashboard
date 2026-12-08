@@ -32,7 +32,12 @@ class DemoMockSwitchTests(unittest.TestCase):
         self.thread = threading.Thread(target=self.switch.serve_forever, daemon=True)
         self.thread.start()
         self.client = paramiko.SSHClient()
-        self.client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        self.client.get_host_keys().add(
+            f"[127.0.0.1]:{self.switch.port}",
+            self.switch.host_key.get_name(),
+            self.switch.host_key,
+        )
+        self.client.set_missing_host_key_policy(paramiko.RejectPolicy())
         self.client.connect("127.0.0.1", port=self.switch.port, username=DEMO_USERNAME, password=DEMO_PASSWORD, look_for_keys=False, allow_agent=False)
         self.channel = self.client.invoke_shell()
         read_until(self.channel, "DemoSwitch> ")
