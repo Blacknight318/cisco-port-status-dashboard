@@ -91,6 +91,51 @@ export CISCO_DASHBOARD_HOST=0.0.0.0
 ./run.sh
 ```
 
+## Container deployment
+
+The container uses ordinary Docker bridge networking. It serves the dashboard on TCP/8787 and originates switch SSH connections through the deployment host's normal network path. The dashboard has no web authentication: allow TCP/8787 only from approved management subnets at the host firewall, and never expose it to the Internet.
+
+All mutable dashboard state is kept outside the image in `./state`, including the encrypted credential `.env`, separate Fernet-key file, `devices.json`, `known_hosts`, and non-secret credential preference state. The image runs as UID/GID `10001`; prepare the state directory before setup on Linux:
+
+```sh
+mkdir -p state
+sudo chown 10001:10001 state
+chmod 700 state
+# Use `main` after the container workflow first publishes it. Prefer an immutable
+# vX.Y.Z tag once a container-enabled release has been published.
+export CISCO_DASHBOARD_IMAGE_TAG=main
+docker compose pull
+```
+
+Configure credentials interactively. At the separate-key-file prompt, accept `/state/credentials-encryption-key.env` (the Compose default). This writes only encrypted credential blobs to `state/.env`; do not put the Fernet key in that file, Git, image layers, or a browser form.
+
+```sh
+docker compose run --rm -it dashboard python -m scripts.dashboard_admin setup-credentials
+```
+
+Add managed devices and verify/pin their host keys from the same state volume. These commands do not permit arbitrary IOS commands or bypass host-key verification:
+
+```sh
+docker compose run --rm -it dashboard python -m scripts.dashboard_admin enroll-device
+docker compose run --rm -it dashboard python -m scripts.dashboard_admin enroll-host-key DCO-DIST
+# Compare the printed fingerprint with a trusted source, then run:
+docker compose run --rm -it dashboard python -m scripts.dashboard_admin enroll-host-key DCO-DIST --accept SHA256:EXACT_TRUSTED_VALUE
+```
+
+Load the separate Fernet key into the Compose process environment, then start the dashboard. `CISCO_DASHBOARD_BIND` defaults to `0.0.0.0`; set it to a specific trusted-LAN address or `127.0.0.1` if network exposure is not intended.
+
+```sh
+set -a; . ./state/credentials-encryption-key.env; set +a
+export CISCO_DASHBOARD_BIND=0.0.0.0
+docker compose up -d
+docker compose ps
+curl --fail http://127.0.0.1:8787/health
+```
+
+The normal container entrypoint refuses to start the dashboard without `CREDENTIALS_ENCRYPTION_KEY`. The interactive setup and enrollment commands remain usable before the key exists.
+
+The Compose service is non-root, read-only, drops all Linux capabilities, enables `no-new-privileges`, and supplies only a bounded `/tmp` plus the `./state:/state` persistent mount. It does not mount the Docker socket, host SSH keys, switch credentials from the host, or host networking. To stop it, run `docker compose down`; preserve `./state` if the configured devices and trusted host keys should remain available.
+
 ## Native release packages
 
 Tagged releases include a Windows x64 ZIP and a Linux x64 tarball. Each package contains the dashboard executable, bundled Python runtime and dependencies, `_internal/`, `static/`, one `dashboard-admin` helper executable, a ready-to-edit `devices.json`, a ready-to-edit `.env`, and a platform launcher. Python is not required on the target system.

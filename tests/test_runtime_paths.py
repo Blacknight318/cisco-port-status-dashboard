@@ -23,6 +23,10 @@ class RuntimePathTests(unittest.TestCase):
                 self.assertEqual(dashboard.application_dir(), executable.parent.resolve())
                 self.assertNotEqual(dashboard.bundle_dir(), dashboard.application_dir())
 
+    def test_explicit_state_directory_overrides_source_or_frozen_defaults(self):
+        with tempfile.TemporaryDirectory() as temp, patch.dict(dashboard.os.environ, {"CISCO_DASHBOARD_STATE_DIR": temp}):
+            self.assertEqual(dashboard.application_dir(), Path(temp).resolve())
+
 
 if __name__ == "__main__":
     unittest.main()

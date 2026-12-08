@@ -6,13 +6,12 @@ import getpass
 import json
 import os
 from pathlib import Path
-import sys
 import tempfile
 
 from cryptography.fernet import Fernet
+from app import APP_DIR
 
-APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
-DEFAULT_KEY_FILE = Path.home() / ".config" / "cisco-port-status-dashboard" / "credentials-encryption-key.env"
+DEFAULT_KEY_FILE = Path(os.getenv("CISCO_DASHBOARD_KEY_FILE", str(Path.home() / ".config" / "cisco-port-status-dashboard" / "credentials-encryption-key.env")))
 ENV_FILE = APP_DIR / ".env"
 
 

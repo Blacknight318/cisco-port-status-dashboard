@@ -11,9 +11,8 @@ import tempfile
 
 import paramiko
 
-from app import CiscoLegacyTransport, KNOWN_HOSTS, fingerprint
+from app import APP_DIR, CiscoLegacyTransport, KNOWN_HOSTS, fingerprint
 
-APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
 INVENTORY_FILE = APP_DIR / "devices.json"
 
 

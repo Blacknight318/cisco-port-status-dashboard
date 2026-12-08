@@ -34,6 +34,9 @@ def bundle_dir() -> Path:
 
 def application_dir() -> Path:
     """Directory for local configuration and known_hosts, never PyInstaller temp data."""
+    configured_state_dir = os.getenv("CISCO_DASHBOARD_STATE_DIR")
+    if configured_state_dir:
+        return Path(configured_state_dir).expanduser().resolve()
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent
     return SOURCE_DIR

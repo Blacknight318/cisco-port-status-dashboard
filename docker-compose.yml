@@ -1,0 +1,31 @@
+services:
+  dashboard:
+    image: ghcr.io/blacknight318/cisco-port-status-dashboard:${CISCO_DASHBOARD_IMAGE_TAG:-latest}
+    container_name: cisco-port-status-dashboard
+    environment:
+      CISCO_DASHBOARD_HOST: 0.0.0.0
+      CISCO_DASHBOARD_PORT: "8787"
+      CISCO_DASHBOARD_STATE_DIR: /state
+      CISCO_DASHBOARD_KEY_FILE: /state/credentials-encryption-key.env
+      # Source this value from state/credentials-encryption-key.env before `docker compose up`.
+      # It is intentionally not read from the encrypted state/.env credential blob.
+      CREDENTIALS_ENCRYPTION_KEY: ${CREDENTIALS_ENCRYPTION_KEY:-}
+    ports:
+      - "${CISCO_DASHBOARD_BIND:-0.0.0.0}:${CISCO_DASHBOARD_PORT:-8787}:8787"
+    volumes:
+      # Persistent encrypted credential blobs, Fernet key, inventory, known_hosts, and preference state.
+      - ./state:/state
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; assert urlopen('http://127.0.0.1:8787/health', timeout=3).status == 200"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
