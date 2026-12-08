@@ -27,7 +27,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Build and start isolated demo
-        run: docker compose -f docker-compose.demo.yml up --build -d
+        shell: bash
+        run: |
+          if ! docker compose -f docker-compose.demo.yml up --build -d; then
+            docker compose -f docker-compose.demo.yml logs || true
+            docker compose -f docker-compose.demo.yml down -v || true
+            exit 1
+          fi
       - name: Verify dashboard-to-mock-switch collection
         shell: bash
         run: |

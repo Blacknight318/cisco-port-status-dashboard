@@ -3,7 +3,7 @@ services:
     build: .
     command: ["python", "-m", "demo.mock_switch", "--host", "0.0.0.0", "--port", "2222"]
     volumes:
-      - ./demo/switch-state:/switch-state
+      - demo-switch-state:/switch-state
     expose:
       - "2222"
     read_only: true
@@ -18,8 +18,8 @@ services:
     build: .
     command: ["python", "-m", "demo.seed_demo", "--dashboard-state", "/demo-dashboard-state", "--switch-state", "/demo-switch-state", "--host", "demo-switch"]
     volumes:
-      - ./demo/dashboard-state:/demo-dashboard-state
-      - ./demo/switch-state:/demo-switch-state:ro
+      - demo-dashboard-state:/demo-dashboard-state
+      - demo-switch-state:/demo-switch-state:ro
     depends_on:
       demo-switch:
         condition: service_started
@@ -39,7 +39,7 @@ services:
       CISCO_DASHBOARD_PORT: "8787"
       CISCO_DASHBOARD_STATE_DIR: /state
     volumes:
-      - ./demo/dashboard-state:/state
+      - demo-dashboard-state:/state
     ports:
       - "${DEMO_BIND:-127.0.0.1}:${DEMO_PORT:-8788}:8787"
     depends_on:
@@ -62,3 +62,7 @@ services:
 networks:
   demo-private:
     internal: true
+
+volumes:
+  demo-dashboard-state:
+  demo-switch-state:

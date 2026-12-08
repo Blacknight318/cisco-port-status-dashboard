@@ -10,8 +10,8 @@ WORKDIR /app
 
 RUN addgroup --system --gid 10001 dashboard \
     && adduser --system --uid 10001 --ingroup dashboard --no-create-home dashboard \
-    && mkdir /state \
-    && chown dashboard:dashboard /state
+    && mkdir /state /switch-state /demo-dashboard-state \
+    && chown dashboard:dashboard /state /switch-state /demo-dashboard-state
 
 COPY requirements.txt ./
 RUN python -m pip install --no-deps -r requirements.txt \
