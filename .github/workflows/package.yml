@@ -77,7 +77,7 @@ jobs:
           $asset = "$($stage.Name).zip"
           Compress-Archive -Path $stage.FullName -DestinationPath $asset -CompressionLevel Optimal
           (Get-FileHash $asset -Algorithm SHA256).Hash.ToLower() + "  " + $asset | Set-Content "$asset.sha256" -NoNewline
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: cisco-port-status-dashboard-${{ matrix.target }}
           path: |
