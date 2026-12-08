@@ -1,7 +1,22 @@
-fastapi>=0.115,<1.0
-uvicorn[standard]>=0.30,<1.0
-paramiko>=3.5,<4.0
-cryptography>=44,<46
-python-dotenv>=1.0,<2.0
-# FastAPI currently imports the pre-1.46 OpenTelemetry get_logger signature.
-opentelemetry-api>=1.45,<1.46
+# Fully pinned runtime closure for Python 3.11–3.13. Install with --no-deps.
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+bcrypt==5.1.0
+cffi==2.1.1
+click==8.5.1
+cryptography==50.0.0
+fastapi==0.165.1
+h11==0.16.0
+idna==3.21
+opentelemetry-api==1.45.3
+paramiko==3.5.1
+pycparser==3.12
+pydantic==2.14.4
+pydantic-core==2.50.5
+pynacl==1.6.2
+python-dotenv==1.2.4
+starlette==1.10.0
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+uvicorn==0.55.0

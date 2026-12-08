@@ -16,10 +16,7 @@ BUILD = ROOT / "build"
 RELEASES = ROOT / "release"
 APP_NAME = "cisco-port-status-dashboard"
 HELPERS = {
-    "encrypt_credential": ROOT / "scripts" / "encrypt_credential.py",
-    "enroll_host_key": ROOT / "scripts" / "enroll_host_key.py",
-    "setup_credentials": ROOT / "scripts" / "setup_credentials.py",
-    "enroll_device": ROOT / "scripts" / "enroll_device.py",
+    "dashboard-admin": ROOT / "scripts" / "dashboard_admin.py",
 }
 SAFE_FILES = {
     "README.md": "README.md",
@@ -54,10 +51,10 @@ def main() -> None:
         "--add-data", f"static{separator}static", "app.py")
     shutil.copytree(DIST / APP_NAME, stage, dirs_exist_ok=True)
 
-    # The host-key helpers import app.py to reuse host-key code, so both need static assets.
+    # dashboard-admin imports app.py for host-key handling, so it needs static assets too.
     for name, source in HELPERS.items():
         command = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--name", name]
-        if name in {"enroll_host_key", "enroll_device"}:
+        if name == "dashboard-admin":
             command.extend(["--add-data", f"static{separator}static"])
         command.append(str(source.relative_to(ROOT)))
         run(*command)
