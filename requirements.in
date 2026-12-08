@@ -6,7 +6,7 @@ uvicorn==0.55.0
 # exchange. This is distinct from RSA/SHA-1 signatures; keep host-key
 # verification mandatory and re-evaluate this hold after switch testing.
 paramiko==3.5.1
-cryptography==50.0.0
+cryptography==51.0.1
 python-dotenv==1.2.4
 # FastAPI 0.165.x uses the pre-1.46 OpenTelemetry get_logger signature.
 opentelemetry-api==1.45.3
