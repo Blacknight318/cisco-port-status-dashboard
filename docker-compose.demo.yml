@@ -1,0 +1,64 @@
+services:
+  demo-switch:
+    build: .
+    command: ["python", "-m", "demo.mock_switch", "--host", "0.0.0.0", "--port", "2222"]
+    volumes:
+      - ./demo/switch-state:/switch-state
+    expose:
+      - "2222"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    networks: [demo-private]
+
+  demo-init:
+    build: .
+    command: ["python", "-m", "demo.seed_demo", "--dashboard-state", "/demo-dashboard-state", "--switch-state", "/demo-switch-state", "--host", "demo-switch"]
+    volumes:
+      - ./demo/dashboard-state:/demo-dashboard-state
+      - ./demo/switch-state:/demo-switch-state:ro
+    depends_on:
+      demo-switch:
+        condition: service_started
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+    networks: [demo-private]
+
+  dashboard-demo:
+    build: .
+    command: ["/bin/sh", "-c", "set -a; . /state/credentials-encryption-key.env; set +a; exec python -m app"]
+    environment:
+      CISCO_DASHBOARD_HOST: 0.0.0.0
+      CISCO_DASHBOARD_PORT: "8787"
+      CISCO_DASHBOARD_STATE_DIR: /state
+    volumes:
+      - ./demo/dashboard-state:/state
+    ports:
+      - "${DEMO_BIND:-127.0.0.1}:${DEMO_PORT:-8788}:8787"
+    depends_on:
+      demo-init:
+        condition: service_completed_successfully
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; assert urlopen('http://127.0.0.1:8787/health', timeout=3).status == 200"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks: [demo-private]
+
+networks:
+  demo-private:
+    internal: true

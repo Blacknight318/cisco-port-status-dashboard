@@ -74,6 +74,7 @@ app.mount("/static", StaticFiles(directory=BUNDLE_DIR / "static"), name="static"
 class Device(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     host: str = Field(min_length=1, max_length=253)
+    port: int = Field(default=22, ge=1, le=65535)
     primary_credential_env: str = Field(default="CISCO_PRIMARY_CREDENTIAL", pattern=r"^[A-Z][A-Z0-9_]*$")
     secondary_credential_env: str = Field(default="CISCO_SECONDARY_CREDENTIAL", pattern=r"^[A-Z][A-Z0-9_]*$")
 
@@ -240,8 +241,12 @@ def fingerprint(key: paramiko.PKey) -> str:
     return "SHA256:" + base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode().rstrip("=")
 
 
-def require_trusted_host(host: str) -> None:
-    if not KNOWN_HOSTS.exists() or host not in paramiko.HostKeys(str(KNOWN_HOSTS)):
+def host_key_name(host: str, port: int) -> str:
+    return host if port == 22 else f"[{host}]:{port}"
+
+
+def require_trusted_host(host: str, port: int) -> None:
+    if not KNOWN_HOSTS.exists() or host_key_name(host, port) not in paramiko.HostKeys(str(KNOWN_HOSTS)):
         raise HTTPException(409, "SSH host key is not trusted. Add it through the controlled host-key enrollment procedure before using this device.")
 
 
@@ -292,11 +297,11 @@ def enter_enable_mode(channel: paramiko.Channel, enable_secret: str) -> None:
 
 
 def open_shell(device: Device, username: str, password: str, enable_secret: str) -> tuple[paramiko.SSHClient, paramiko.Channel]:
-    require_trusted_host(device.host)
+    require_trusted_host(device.host, device.port)
     client = paramiko.SSHClient()
     client.load_host_keys(str(KNOWN_HOSTS))
     client.set_missing_host_key_policy(paramiko.RejectPolicy())
-    client.connect(hostname=device.host, username=username, password=password, timeout=10, banner_timeout=10, auth_timeout=10, look_for_keys=False, allow_agent=False, transport_factory=CiscoLegacyTransport)
+    client.connect(hostname=device.host, port=device.port, username=username, password=password, timeout=10, banner_timeout=10, auth_timeout=10, look_for_keys=False, allow_agent=False, transport_factory=CiscoLegacyTransport)
     try:
         channel = client.invoke_shell(width=200, height=1000)
         read_until_prompt(channel)

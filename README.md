@@ -101,9 +101,9 @@ All mutable dashboard state is kept outside the image in `./state`, including th
 mkdir -p state
 sudo chown 10001:10001 state
 chmod 700 state
-# Use `main` after the container workflow first publishes it. Prefer an immutable
-# vX.Y.Z tag once a container-enabled release has been published.
-export CISCO_DASHBOARD_IMAGE_TAG=main
+# Prefer an immutable container version tag. GHCR image tags omit the release
+# tag's leading `v`, so release v0.9.0 is image tag 0.9.0.
+export CISCO_DASHBOARD_IMAGE_TAG=0.9.0
 docker compose pull
 ```
 
@@ -135,6 +135,27 @@ curl --fail http://127.0.0.1:8787/health
 The normal container entrypoint refuses to start the dashboard without `CREDENTIALS_ENCRYPTION_KEY`. The interactive setup and enrollment commands remain usable before the key exists.
 
 The Compose service is non-root, read-only, drops all Linux capabilities, enables `no-new-privileges`, and supplies only a bounded `/tmp` plus the `./state:/state` persistent mount. It does not mount the Docker socket, host SSH keys, switch credentials from the host, or host networking. To stop it, run `docker compose down`; preserve `./state` if the configured devices and trusted host keys should remain available.
+
+## Synthetic demo stack
+
+`docker-compose.demo.yml` starts an isolated dashboard and a synthetic Cisco IOS SSH service for evaluation. The mock recognizes only the dashboard's fixed command set: enable mode, `terminal length 0`, the five supported `show` commands, and the fixed port/PoE maintenance sequences. It returns synthetic interface, MAC, event, and PoE data. Port and PoE actions change simulated in-memory state only; no command reaches a real switch.
+
+```sh
+mkdir -p demo/dashboard-state demo/switch-state
+sudo chown -R 10001:10001 demo/dashboard-state demo/switch-state
+docker compose -f docker-compose.demo.yml up --build -d
+curl --fail http://127.0.0.1:8788/health
+curl --fail --request POST http://127.0.0.1:8788/api/connect/DEMO-SWITCH
+```
+
+The bootstrap container creates synthetic encrypted credential blobs, inventory, and a pinned mock host key. The mock SSH service listens only on the private Docker network; it does not publish TCP/22. The demo dashboard binds to `127.0.0.1:8788` by default. For public hosting, keep the mock private, put only the dashboard behind an HTTPS reverse proxy, add rate limiting, and prominently label the site as a simulation. Do not expose the demo stack's bind mount or reuse its synthetic key or credentials in production.
+
+To reset simulation state, stop the stack and remove the two demo state directories:
+
+```sh
+docker compose -f docker-compose.demo.yml down
+rm -rf demo/dashboard-state demo/switch-state
+```
 
 ## Native release packages
 

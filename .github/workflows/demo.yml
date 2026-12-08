@@ -1,0 +1,40 @@
+name: Demo stack integration
+
+on:
+  pull_request:
+    paths:
+      - 'app.py'
+      - 'demo/**'
+      - 'docker-compose.demo.yml'
+      - 'Dockerfile'
+      - 'requirements.txt'
+  push:
+    branches: [main]
+    paths:
+      - 'app.py'
+      - 'demo/**'
+      - 'docker-compose.demo.yml'
+      - 'Dockerfile'
+      - 'requirements.txt'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  demo-integration:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and start isolated demo
+        run: docker compose -f docker-compose.demo.yml up --build -d
+      - name: Verify dashboard-to-mock-switch collection
+        shell: bash
+        run: |
+          trap 'docker compose -f docker-compose.demo.yml logs; docker compose -f docker-compose.demo.yml down -v' EXIT
+          for _ in {1..30}; do
+            if curl --fail --silent http://127.0.0.1:8788/health | grep -q '"status":"ok"'; then break; fi
+            sleep 1
+          done
+          curl --fail --silent --request POST http://127.0.0.1:8788/api/connect/DEMO-SWITCH > response.json
+          python -c "import json; data=json.load(open('response.json')); assert data['device'] == 'DEMO-SWITCH'; assert len(data['ports']) >= 5"

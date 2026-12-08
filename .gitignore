@@ -24,6 +24,10 @@ devices.json
 credentials-encryption-key.env
 *.credentials-key.env
 
+# Generated synthetic-demo state
+demo/dashboard-state/
+demo/switch-state/
+
 # Editors and operating systems
 .vscode/
 .idea/
