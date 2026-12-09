@@ -1,8 +1,8 @@
-# Cisco Port Status Dashboard — v0.10.4
+# Cisco Port Status Dashboard — v0.10.5
 
 A local dashboard for a defined set of Cisco IOS/IOS-XE switches. It collects per-port status, descriptions, MAC addresses, retained link events, and active Power over Ethernet draw.
 
-The current release is **v0.10.4**. The public synthetic demonstration is available at <https://cisco-demo.saltyoldgeek.com/>; it is isolated from real network devices and must never be used as a production switch-management endpoint.
+The current release is **v0.10.5**. The public synthetic demonstration is available at <https://cisco-demo.saltyoldgeek.com/>; it is isolated from real network devices and must never be used as a production switch-management endpoint.
 
 ## Features
 
@@ -104,8 +104,8 @@ mkdir -p state
 sudo chown 10001:10001 state
 chmod 700 state
 # Prefer an immutable container version tag. GHCR image tags omit the release
-# tag's leading `v`, so release v0.10.4 is image tag 0.10.4.
-export CISCO_DASHBOARD_IMAGE_TAG=0.10.4
+# tag's leading `v`, so release v0.10.5 is image tag 0.10.5.
+export CISCO_DASHBOARD_IMAGE_TAG=0.10.5
 docker compose pull
 ```
 
@@ -152,6 +152,8 @@ The stack uses two Docker-managed persistent volumes: one for the dashboard's sy
 
 The dashboard sends a restrictive same-origin Content Security Policy, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, a strict referrer policy, and a permissions policy. Public OpenAPI, Swagger, and ReDoc endpoints are disabled. Keep the public `/api/` rate limit at the proxy/CDN layer because the demo intentionally has no web login and its collection endpoint initiates a simulated SSH session.
 
+The interface includes a switch-port favicon and a quiet `Cisco Port Status Dashboard · © 2026` footer. An optional `CISCO_DASHBOARD_DEPLOYMENT_LABEL` environment value displays a clearly bounded header badge. The public demo sets it to `SIMULATION — SYNTHETIC DATA`; leave it unset for normal internal deployments.
+
 ### Public-demo deployment and updates
 
 Keep `dashboard-demo` loopback-bound on the host and expose it only through an HTTPS proxy or Cloudflare Tunnel. The mock SSH service must remain solely on `demo-private`; do not publish TCP/2222 or connect the mock to `demo-edge`.
@@ -164,7 +166,7 @@ To update an existing demo installation without deleting its synthetic state:
 cd /opt/cisco-demo/app
 git status --short
 git fetch --tags origin
-git checkout --detach v0.10.4
+git checkout --detach v0.10.5
 docker compose -f docker-compose.demo.yml config -q
 docker compose -f docker-compose.demo.yml up --build -d --remove-orphans
 ```

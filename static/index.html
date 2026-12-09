@@ -5,12 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title>Cisco Port Status</title>
-  <link rel="stylesheet" href="/static/styles.css?v=0.7">
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/styles.css?v=0.8">
 </head>
 <body>
   <main>
     <header>
-      <div><h1>Cisco Port Status</h1><p>Managed Cisco switch status and maintenance dashboard</p></div>
+      <div><h1>Cisco Port Status</h1><p>Managed Cisco switch status and maintenance dashboard</p><span id="deployment-label" class="deployment-label hidden" aria-live="polite"></span></div>
       <div id="connection-status" class="status idle">Not connected</div>
     </header>
     <section class="panel" aria-labelledby="connection-heading">
@@ -29,6 +30,7 @@
       <div id="ports" class="port-grid"></div>
     </section>
   </main>
+  <footer>Cisco Port Status Dashboard <span aria-hidden="true">·</span> © 2026</footer>
   <dialog id="action-dialog">
     <form method="dialog">
       <h2 id="action-title">Confirm maintenance action</h2>
@@ -37,6 +39,6 @@
       <div class="actions"><button id="action-confirm" value="confirm">Confirm</button><button class="secondary" value="cancel">Cancel</button></div>
     </form>
   </dialog>
-  <script src="/static/app.js?v=0.7"></script>
+  <script src="/static/app.js?v=0.8"></script>
 </body>
 </html>

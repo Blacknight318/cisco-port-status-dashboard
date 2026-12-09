@@ -38,6 +38,7 @@ services:
       CISCO_DASHBOARD_HOST: 0.0.0.0
       CISCO_DASHBOARD_PORT: "8787"
       CISCO_DASHBOARD_STATE_DIR: /state
+      CISCO_DASHBOARD_DEPLOYMENT_LABEL: "SIMULATION — SYNTHETIC DATA"
     volumes:
       - demo-dashboard-state:/state
     ports:

@@ -74,6 +74,7 @@ RESPONSE_SECURITY_HEADERS = {
     "Referrer-Policy": "strict-origin-when-cross-origin",
     "Permissions-Policy": "camera=(), geolocation=(), microphone=(), payment=(), usb=()",
 }
+DEPLOYMENT_LABEL = os.getenv("CISCO_DASHBOARD_DEPLOYMENT_LABEL", "").strip()[:80]
 load_dotenv(APP_DIR / ".env")  # encrypted blobs only; key is injected separately
 
 app = FastAPI(title="Cisco Port Status Dashboard", docs_url=None, redoc_url=None, openapi_url=None)
@@ -431,6 +432,12 @@ def health() -> dict[str, str]:
 @app.get("/api/devices")
 def devices() -> dict:
     return {"devices": [{"name": item.name} for item in inventory().devices]}
+
+
+@app.get("/api/ui")
+def ui_config() -> dict:
+    """Return non-sensitive deployment presentation configuration."""
+    return {"deployment_label": DEPLOYMENT_LABEL}
 
 
 @app.post("/api/connect/{device_name}")

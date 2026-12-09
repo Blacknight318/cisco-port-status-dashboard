@@ -1,4 +1,6 @@
 :root { --bg:#101724; --panel:#192234; --text:#edf3ff; --muted:#9dacbf; --line:#34445b; --accent:#69a7ff; }
+footer { max-width:1440px; margin:0 auto; padding:0 28px 28px; color:var(--muted); font-size:.82rem; text-align:center; }
+.deployment-label { display:inline-block; margin-top:8px; border:1px solid #d9a74a; border-radius:999px; padding:3px 8px; color:#ffd979; background:#3d3015; font-size:.72rem; font-weight:800; letter-spacing:.07em; }
 select { width:100%; padding:10px; border:1px solid #51627b; border-radius:7px; background:#0f1623; color:var(--text); font:inherit; }
 .poe { margin-top:8px; color:#101724; background:#7de3bb; border-radius:5px; padding:4px 7px; font-weight:700; font-size:.9rem; }
 .port-actions { margin-top:10px; gap:6px; }

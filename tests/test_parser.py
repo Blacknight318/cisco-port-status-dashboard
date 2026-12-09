@@ -26,6 +26,7 @@ from app import (
     parse_link_events,
     parse_mac_address_table,
     parse_power_inline,
+    DEPLOYMENT_LABEL,
     RESPONSE_SECURITY_HEADERS,
     valid_interface_name,
     app as dashboard_app,
@@ -74,6 +75,10 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(RESPONSE_SECURITY_HEADERS["Cross-Origin-Opener-Policy"], "same-origin")
         self.assertEqual(RESPONSE_SECURITY_HEADERS["Cross-Origin-Resource-Policy"], "same-origin")
         self.assertEqual(RESPONSE_SECURITY_HEADERS["X-Content-Type-Options"], "nosniff")
+
+    def test_deployment_label_is_bounded_non_sensitive_presentation_text(self):
+        self.assertIsInstance(DEPLOYMENT_LABEL, str)
+        self.assertLessEqual(len(DEPLOYMENT_LABEL), 80)
 
     def test_interface_status_mapping(self):
         ports = parse_interface_status(STATUS_OUTPUT)

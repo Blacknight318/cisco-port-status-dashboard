@@ -7,6 +7,7 @@ const summary = document.querySelector('#summary');
 const dialog = document.querySelector('#action-dialog');
 const actionTitle = document.querySelector('#action-title');
 const actionDescription = document.querySelector('#action-description');
+const deploymentLabel = document.querySelector('#deployment-label');
 const AUTO_REFRESH_MS = 60_000;
 let currentDevice = null;
 let pendingAction = null;
@@ -26,6 +27,20 @@ async function loadDevices() {
   } catch (error) {
     deviceSelect.replaceChildren(new Option('Unable to load managed devices', ''));
     setStatus(error.message, 'error');
+  }
+}
+
+async function loadUiConfig() {
+  try {
+    const response = await fetch('/api/ui');
+    const data = await response.json();
+    if (!response.ok) throw new Error(apiError(data));
+    if (typeof data.deployment_label === 'string' && data.deployment_label) {
+      deploymentLabel.textContent = data.deployment_label;
+      deploymentLabel.classList.remove('hidden');
+    }
+  } catch (_) {
+    // The dashboard remains usable if optional presentation configuration is unavailable.
   }
 }
 
@@ -125,3 +140,4 @@ deviceSelect.addEventListener('change', () => {
 });
 setInterval(() => refresh(true), AUTO_REFRESH_MS);
 loadDevices();
+loadUiConfig();
