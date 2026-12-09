@@ -65,10 +65,25 @@ PRIVILEGED_PROMPT_RE = re.compile(r"(?m)^[^\r\n]+#\s*$")
 READ_COMMANDS = ("show interfaces status", "show interfaces description", "show mac address-table", "show logging | include %LINK-|%LINEPROTO-", "show power inline")
 DEVICE_LOCKS: dict[str, threading.Lock] = {}
 DEVICE_LOCKS_GUARD = threading.Lock()
+RESPONSE_SECURITY_HEADERS = {
+    "Content-Security-Policy": "default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'",
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Permissions-Policy": "camera=(), geolocation=(), microphone=(), payment=(), usb=()",
+}
 load_dotenv(APP_DIR / ".env")  # encrypted blobs only; key is injected separately
 
-app = FastAPI(title="Cisco Port Status Dashboard", docs_url=None, redoc_url=None)
+app = FastAPI(title="Cisco Port Status Dashboard", docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/static", StaticFiles(directory=BUNDLE_DIR / "static"), name="static")
+
+
+@app.middleware("http")
+async def add_response_security_headers(request, call_next):
+    response = await call_next(request)
+    for name, value in RESPONSE_SECURITY_HEADERS.items():
+        response.headers[name] = value
+    return response
 
 
 class Device(BaseModel):

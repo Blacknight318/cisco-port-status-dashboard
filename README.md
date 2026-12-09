@@ -148,6 +148,8 @@ curl --fail --request POST http://127.0.0.1:8788/api/connect/DEMO-SWITCH
 
 The stack uses two Docker-managed persistent volumes: one for the dashboard's synthetic inventory, host key pin, encrypted credential blobs, and runtime Fernet key; another for the mock's stable host key. The bootstrap container creates those values. The mock SSH service joins only the internal `demo-private` network and does not publish TCP/22. The dashboard also joins a separate edge bridge solely so Docker can publish its loopback-only `127.0.0.1:8788` listener; it retains access to the mock through `demo-private`. For public hosting, keep the mock private, put only the dashboard behind an HTTPS reverse proxy, add rate limiting, and prominently label the site as a simulation. Do not export the demo volumes or reuse their synthetic material in production.
 
+The dashboard sends a restrictive same-origin Content Security Policy, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, a strict referrer policy, and a permissions policy. Public OpenAPI, Swagger, and ReDoc endpoints are disabled. Keep the public `/api/` rate limit at the proxy/CDN layer because the demo intentionally has no web login and its collection endpoint initiates a simulated SSH session.
+
 To reset simulation state, stop the stack and remove the two demo volumes:
 
 ```sh

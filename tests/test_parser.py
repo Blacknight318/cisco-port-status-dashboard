@@ -26,7 +26,9 @@ from app import (
     parse_link_events,
     parse_mac_address_table,
     parse_power_inline,
+    RESPONSE_SECURITY_HEADERS,
     valid_interface_name,
+    app as dashboard_app,
 )
 
 STATUS_OUTPUT = '''\
@@ -65,6 +67,12 @@ Gi1/0/3  never  off        0.0     n/a                 n/a   30.0
 
 
 class ParserTests(unittest.TestCase):
+    def test_public_api_schema_is_disabled_and_response_headers_are_defined(self):
+        self.assertIsNone(dashboard_app.openapi_url)
+        self.assertEqual(RESPONSE_SECURITY_HEADERS["X-Frame-Options"], "DENY")
+        self.assertIn("frame-ancestors 'none'", RESPONSE_SECURITY_HEADERS["Content-Security-Policy"])
+        self.assertEqual(RESPONSE_SECURITY_HEADERS["X-Content-Type-Options"], "nosniff")
+
     def test_interface_status_mapping(self):
         ports = parse_interface_status(STATUS_OUTPUT)
         self.assertEqual([p.category for p in ports], ["active", "disconnected", "disabled", "error"])
