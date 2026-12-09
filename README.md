@@ -1,6 +1,8 @@
-# Cisco Port Status Dashboard — v0.6 development branch
+# Cisco Port Status Dashboard — v0.10.4
 
 A local dashboard for a defined set of Cisco IOS/IOS-XE switches. It collects per-port status, descriptions, MAC addresses, retained link events, and active Power over Ethernet draw.
+
+The current release is **v0.10.4**. The public synthetic demonstration is available at <https://cisco-demo.saltyoldgeek.com/>; it is isolated from real network devices and must never be used as a production switch-management endpoint.
 
 ## Features
 
@@ -102,8 +104,8 @@ mkdir -p state
 sudo chown 10001:10001 state
 chmod 700 state
 # Prefer an immutable container version tag. GHCR image tags omit the release
-# tag's leading `v`, so release v0.9.0 is image tag 0.9.0.
-export CISCO_DASHBOARD_IMAGE_TAG=0.9.0
+# tag's leading `v`, so release v0.10.4 is image tag 0.10.4.
+export CISCO_DASHBOARD_IMAGE_TAG=0.10.4
 docker compose pull
 ```
 
@@ -148,7 +150,35 @@ curl --fail --request POST http://127.0.0.1:8788/api/connect/DEMO-SWITCH
 
 The stack uses two Docker-managed persistent volumes: one for the dashboard's synthetic inventory, host key pin, encrypted credential blobs, and runtime Fernet key; another for the mock's stable host key. The bootstrap container creates those values. The mock SSH service joins only the internal `demo-private` network and does not publish TCP/22. The dashboard also joins a separate edge bridge solely so Docker can publish its loopback-only `127.0.0.1:8788` listener; it retains access to the mock through `demo-private`. For public hosting, keep the mock private, put only the dashboard behind an HTTPS reverse proxy, add rate limiting, and prominently label the site as a simulation. Do not export the demo volumes or reuse their synthetic material in production.
 
-The dashboard sends a restrictive same-origin Content Security Policy, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, a strict referrer policy, and a permissions policy. Public OpenAPI, Swagger, and ReDoc endpoints are disabled. Keep the public `/api/` rate limit at the proxy/CDN layer because the demo intentionally has no web login and its collection endpoint initiates a simulated SSH session.
+The dashboard sends a restrictive same-origin Content Security Policy, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, a strict referrer policy, and a permissions policy. Public OpenAPI, Swagger, and ReDoc endpoints are disabled. Keep the public `/api/` rate limit at the proxy/CDN layer because the demo intentionally has no web login and its collection endpoint initiates a simulated SSH session.
+
+### Public-demo deployment and updates
+
+Keep `dashboard-demo` loopback-bound on the host and expose it only through an HTTPS proxy or Cloudflare Tunnel. The mock SSH service must remain solely on `demo-private`; do not publish TCP/2222 or connect the mock to `demo-edge`.
+
+For the included Compose topology, a cloudflared container that needs to reach the dashboard must join the Compose-created `app_demo-edge` network and use `http://dashboard-demo:8787` as its origin. Do not use `127.0.0.1:8788` as an origin from inside the cloudflared container, because that loopback address refers to cloudflared itself.
+
+To update an existing demo installation without deleting its synthetic state:
+
+```sh
+cd /opt/cisco-demo/app
+git status --short
+git fetch --tags origin
+git checkout --detach v0.10.4
+docker compose -f docker-compose.demo.yml config -q
+docker compose -f docker-compose.demo.yml up --build -d --remove-orphans
+```
+
+Do not use `docker compose down -v` during an ordinary update; it deletes the persisted synthetic dashboard and mock-switch state. Verify the local origin and public proxy after an update:
+
+```sh
+curl --fail http://127.0.0.1:8788/health
+curl --fail --silent --dump-header - --output /dev/null \
+  https://cisco-demo.saltyoldgeek.com/health \
+  | grep -Ei '^(cross-origin-opener-policy|cross-origin-resource-policy|strict-transport-security):'
+test "$(curl --silent --output /dev/null --write-out '%{http_code}' \
+  https://cisco-demo.saltyoldgeek.com/openapi.json)" = "404"
+```
 
 To reset simulation state, stop the stack and remove the two demo volumes:
 
