@@ -71,6 +71,8 @@ class ParserTests(unittest.TestCase):
         self.assertIsNone(dashboard_app.openapi_url)
         self.assertEqual(RESPONSE_SECURITY_HEADERS["X-Frame-Options"], "DENY")
         self.assertIn("frame-ancestors 'none'", RESPONSE_SECURITY_HEADERS["Content-Security-Policy"])
+        self.assertEqual(RESPONSE_SECURITY_HEADERS["Cross-Origin-Opener-Policy"], "same-origin")
+        self.assertEqual(RESPONSE_SECURITY_HEADERS["Cross-Origin-Resource-Policy"], "same-origin")
         self.assertEqual(RESPONSE_SECURITY_HEADERS["X-Content-Type-Options"], "nosniff")
 
     def test_interface_status_mapping(self):
