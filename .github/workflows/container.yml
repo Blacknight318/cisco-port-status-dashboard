@@ -28,10 +28,11 @@ jobs:
         shell: bash
         run: |
           docker run -d --name cisco-port-status-dashboard-ci \
-            --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m \
+            --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m --tmpfs /tmp/state:rw,nosuid,nodev,size=16m,mode=1777 \
             --cap-drop ALL --security-opt no-new-privileges:true \
             -e CREDENTIALS_ENCRYPTION_KEY='0JjjVEjB-oVj3hRHbESDsJIExlb2XbGd-ibLH3IKi3E=' \
             -e CISCO_DASHBOARD_AUTH_REQUIRED=false \
+            -e CISCO_DASHBOARD_STATE_DIR=/tmp/state \
             cisco-port-status-dashboard:ci
           trap 'docker logs cisco-port-status-dashboard-ci; docker rm -f cisco-port-status-dashboard-ci || true' EXIT
           for _ in {1..20}; do
