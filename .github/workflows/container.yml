@@ -27,12 +27,13 @@ jobs:
       - name: Run read-only health smoke test
         shell: bash
         run: |
-          docker run -d --rm --name cisco-port-status-dashboard-ci \
+          docker run -d --name cisco-port-status-dashboard-ci \
             --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m \
             --cap-drop ALL --security-opt no-new-privileges:true \
             -e CREDENTIALS_ENCRYPTION_KEY='0JjjVEjB-oVj3hRHbESDsJIExlb2XbGd-ibLH3IKi3E=' \
+            -e CISCO_DASHBOARD_AUTH_REQUIRED=false \
             cisco-port-status-dashboard:ci
-          trap 'docker logs cisco-port-status-dashboard-ci; docker stop cisco-port-status-dashboard-ci || true' EXIT
+          trap 'docker logs cisco-port-status-dashboard-ci; docker rm -f cisco-port-status-dashboard-ci || true' EXIT
           for _ in {1..20}; do
             if docker exec cisco-port-status-dashboard-ci python -c "from urllib.request import urlopen; assert urlopen('http://127.0.0.1:8787/health', timeout=3).status == 200"; then
               exit 0

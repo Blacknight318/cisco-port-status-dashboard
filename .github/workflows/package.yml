@@ -42,7 +42,7 @@ jobs:
         shell: bash
         run: |
           stage=$(find release -mindepth 1 -maxdepth 1 -type d | head -n 1)
-          "$stage/cisco-port-status-dashboard" > dashboard.log 2>&1 &
+          CISCO_DASHBOARD_AUTH_REQUIRED=false "$stage/cisco-port-status-dashboard" > dashboard.log 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           for _ in {1..20}; do curl --fail --silent http://127.0.0.1:8787/health && break; sleep 1; done
@@ -52,6 +52,7 @@ jobs:
         shell: pwsh
         run: |
           $stage = Get-ChildItem release -Directory | Select-Object -First 1
+          $env:CISCO_DASHBOARD_AUTH_REQUIRED = 'false'
           $process = Start-Process -FilePath (Join-Path $stage.FullName 'cisco-port-status-dashboard.exe') -PassThru
           try {
             for ($i = 0; $i -lt 20; $i++) {
