@@ -25,6 +25,9 @@ The PoE restore command is deliberately `power inline auto`, as selected for thi
 ## Security model
 
 - The service binds to `127.0.0.1` by default.
+- Web access fails closed by default. Configure separate bcrypt-hashed `viewer` and `maintainer` identities through protected process environment variables. Viewers may collect status; only maintainers may request maintenance actions.
+- Maintenance requests require HTTP Basic authentication and the dashboard's same-origin AJAX header. The action confirmation is an additional safety acknowledgement, not authorization.
+- Each maintenance action receives a persistent operation ID and records non-secret lifecycle/audit events in local mode-`600` `operations.sqlite3`. If a connected action fails after disruption, the dashboard attempts the fixed restoration command and records whether manual recovery is required.
 - Only device names in local `devices.json` are accepted.
 - Interface input is validated and commands are fixed in code; the browser cannot submit an arbitrary IOS command.
 - `known_hosts` is enforced with Paramiko `RejectPolicy`; never bypass a changed host key.
@@ -34,7 +37,13 @@ The PoE restore command is deliberately `power inline auto`, as selected for thi
 - `CREDENTIALS_ENCRYPTION_KEY` is supplied separately through a process environment or secret manager. Do not place it in `.env`, the inventory, Git, or a browser form.
 - The configured switch account must have the privilege required for the listed `show` commands and interface configuration actions. Use an account scoped to these devices if the platform supports it.
 
-A single click confirms a maintenance action, per the chosen operating model. It is not a substitute for access control: keep this dashboard on a trusted management host/network.
+Generate bcrypt hashes on the protected dashboard host, never in Git or `.env`:
+
+```sh
+python -c "import bcrypt, getpass; print(bcrypt.hashpw(getpass.getpass().encode(), bcrypt.gensalt()).decode())"
+```
+
+Set `CISCO_DASHBOARD_VIEWER_USERNAME`, `CISCO_DASHBOARD_VIEWER_PASSWORD_HASH`, `CISCO_DASHBOARD_MAINTAINER_USERNAME`, and `CISCO_DASHBOARD_MAINTAINER_PASSWORD_HASH` in the service environment. Keep the dashboard loopback-bound behind an authenticated TLS reverse proxy where remote access is needed.
 
 ## Requirements
 
@@ -86,16 +95,11 @@ export CREDENTIALS_ENCRYPTION_KEY='...injected separately...'
 ./run.sh
 ```
 
-Open <http://127.0.0.1:8787>. The service binds to loopback by default. To deliberately expose it to the trusted LAN, set `CISCO_DASHBOARD_HOST=0.0.0.0` before starting; this dashboard has no web authentication, so restrict TCP/8787 at the host firewall to approved management subnets and never expose it to the Internet.
-
-```sh
-export CISCO_DASHBOARD_HOST=0.0.0.0
-./run.sh
-```
+Open <http://127.0.0.1:8787>. The service binds to loopback by default. For remote access, keep it loopback-bound and place a TLS reverse proxy with its own authentication boundary in front of it. Do not expose it directly to the Internet.
 
 ## Container deployment
 
-The container uses ordinary Docker bridge networking. It serves the dashboard on TCP/8787 and originates switch SSH connections through the deployment host's normal network path. The dashboard has no web authentication: allow TCP/8787 only from approved management subnets at the host firewall, and never expose it to the Internet.
+The container uses ordinary Docker bridge networking. It publishes only to loopback by default and originates switch SSH connections through the deployment host's normal network path. Provide the required viewer and maintainer identity environment values before starting it; do not expose TCP/8787 directly to the Internet.
 
 All mutable dashboard state is kept outside the image in `./state`, including the encrypted credential `.env`, separate Fernet-key file, `devices.json`, `known_hosts`, and non-secret credential preference state. The image runs as UID/GID `10001`; prepare the state directory before setup on Linux:
 
@@ -124,11 +128,11 @@ docker compose run --rm -it dashboard python -m scripts.dashboard_admin enroll-h
 docker compose run --rm -it dashboard python -m scripts.dashboard_admin enroll-host-key DCO-DIST --accept SHA256:EXACT_TRUSTED_VALUE
 ```
 
-Load the separate Fernet key into the Compose process environment, then start the dashboard. `CISCO_DASHBOARD_BIND` defaults to `0.0.0.0`; set it to a specific trusted-LAN address or `127.0.0.1` if network exposure is not intended.
+Load the separate Fernet key and access-control values into the Compose process environment, then start the dashboard. `CISCO_DASHBOARD_BIND` defaults to `127.0.0.1`; leave it loopback-only unless an authenticated TLS reverse proxy is deployed.
 
 ```sh
 set -a; . ./state/credentials-encryption-key.env; set +a
-export CISCO_DASHBOARD_BIND=0.0.0.0
+export CISCO_DASHBOARD_BIND=127.0.0.1
 docker compose up -d
 docker compose ps
 curl --fail http://127.0.0.1:8787/health

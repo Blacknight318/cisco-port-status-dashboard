@@ -39,6 +39,9 @@ services:
       CISCO_DASHBOARD_PORT: "8787"
       CISCO_DASHBOARD_STATE_DIR: /state
       CISCO_DASHBOARD_DEPLOYMENT_LABEL: "SIMULATION — SYNTHETIC DATA"
+      # Public demo is read-only and uses no production access credentials.
+      CISCO_DASHBOARD_AUTH_REQUIRED: "false"
+      CISCO_DASHBOARD_MAINTENANCE_ENABLED: "false"
     volumes:
       - demo-dashboard-state:/state
     ports:

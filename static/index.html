@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark">
   <title>Cisco Port Status</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/styles.css?v=0.8">
+  <link rel="stylesheet" href="/static/styles.css?v=0.9">
 </head>
 <body>
   <main>
@@ -24,6 +24,13 @@
     </section>
     <section id="results" class="hidden">
       <div id="summary" class="summary"></div>
+      <div id="snapshot-freshness" class="status idle" aria-live="polite"></div>
+      <div id="action-outcome" class="status idle hidden" aria-live="polite"></div>
+      <section id="operation-panel" class="operation-panel hidden" aria-labelledby="operations-heading">
+        <h2 id="operations-heading">Maintenance outcomes</h2>
+        <p class="note">Persisted action records are separate from switch-refresh status. Entries requiring recovery need direct switch-state verification.</p>
+        <div id="operations" aria-live="polite"></div>
+      </section>
       <div class="legend" aria-label="Status legend">
         <span class="active">Green: connected</span><span class="disconnected">Yellow: disconnected</span><span class="disabled">Gray: admin disabled</span><span class="error">Red: error-disabled</span><span class="unknown">Blue: other/unknown</span>
       </div>
@@ -39,6 +46,6 @@
       <div class="actions"><button id="action-confirm" value="confirm">Confirm</button><button class="secondary" value="cancel">Cancel</button></div>
     </form>
   </dialog>
-  <script src="/static/app.js?v=0.8"></script>
+  <script src="/static/app.js?v=0.9"></script>
 </body>
 </html>

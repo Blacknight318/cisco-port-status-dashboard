@@ -8,7 +8,11 @@ from unittest import mock
 from unittest.mock import ANY, patch, sentinel
 
 from cryptography.fernet import Fernet
+import bcrypt
 import paramiko
+from fastapi.security import HTTPBasicCredentials
+from fastapi.testclient import TestClient
+import app as dashboard_module
 
 from app import (
     CiscoLegacyTransport,
@@ -30,6 +34,12 @@ from app import (
     RESPONSE_SECURITY_HEADERS,
     valid_interface_name,
     app as dashboard_app,
+    authenticated_role,
+    prompt_at_end,
+    privileged_prompt_at_end,
+    reconcile_interrupted_operations,
+    record_operation,
+    recent_operations,
 )
 
 STATUS_OUTPUT = '''\
@@ -152,6 +162,66 @@ class ParserTests(unittest.TestCase):
 
     def test_unknown_status(self):
         self.assertEqual(category_for("sfpInact"), "unknown")
+
+    def test_unknown_interface_state_is_preserved_instead_of_dropped(self):
+        ports = parse_interface_status(STATUS_OUTPUT + "Gi1/0/9                      sfpInact    1            auto   auto SFP\n")
+        self.assertEqual(ports[-1].interface, "Gi1/0/9")
+        self.assertEqual(ports[-1].status, "sfpInact")
+        self.assertEqual(ports[-1].category, "unknown")
+
+    def test_prompt_must_be_the_final_complete_line(self):
+        self.assertFalse(prompt_at_end("show run\nnot-a-real-prompt#\nmore output\n"))
+        self.assertTrue(prompt_at_end("show run\nnot-a-real-prompt#\nSwitch# \n"))
+        self.assertTrue(privileged_prompt_at_end("Switch(config-if)# \n"))
+
+    def test_basic_access_control_requires_configured_identity(self):
+        password_hash = bcrypt.hashpw(b"viewer-pass", bcrypt.gensalt())
+        environment = {"CISCO_DASHBOARD_VIEWER_USERNAME": "viewer", "CISCO_DASHBOARD_VIEWER_PASSWORD_HASH": password_hash.decode()}
+        with patch.object(dashboard_module, "AUTH_REQUIRED", True), patch.dict(os.environ, environment, clear=True):
+            self.assertEqual(authenticated_role(HTTPBasicCredentials(username="viewer", password="viewer-pass")), "viewer:viewer")
+            with self.assertRaises(Exception):
+                authenticated_role(HTTPBasicCredentials(username="viewer", password="wrong"))
+
+    def test_operations_api_requires_maintainer_identity_and_request_header(self):
+        viewer_hash = bcrypt.hashpw(b"viewer-pass", bcrypt.gensalt()).decode()
+        maintainer_hash = bcrypt.hashpw(b"maintainer-pass", bcrypt.gensalt()).decode()
+        environment = {
+            "CISCO_DASHBOARD_VIEWER_USERNAME": "viewer",
+            "CISCO_DASHBOARD_VIEWER_PASSWORD_HASH": viewer_hash,
+            "CISCO_DASHBOARD_MAINTAINER_USERNAME": "maintainer",
+            "CISCO_DASHBOARD_MAINTAINER_PASSWORD_HASH": maintainer_hash,
+        }
+        with tempfile.TemporaryDirectory() as directory, patch.object(dashboard_module, "OPERATIONS_DB", Path(directory) / "operations.sqlite3"), patch.object(dashboard_module, "AUTH_REQUIRED", True), patch.object(dashboard_module, "MAINTENANCE_ENABLED", True), patch.dict(os.environ, environment, clear=True):
+            with TestClient(dashboard_app) as client:
+                self.assertEqual(client.get("/api/operations", auth=("viewer", "viewer-pass")).status_code, 403)
+                self.assertEqual(client.get("/api/operations", auth=("maintainer", "maintainer-pass")).status_code, 403)
+                response = client.get("/api/operations", auth=("maintainer", "maintainer-pass"), headers={"X-Requested-With": "CiscoPortStatusDashboard"})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json(), {"operations": []})
+
+    def test_maintenance_audit_persists_non_secret_lifecycle_event(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(dashboard_module, "OPERATIONS_DB", Path(directory) / "operations.sqlite3"):
+            record_operation("operation-1", "operator", "Switch-A", "Gi1/0/1", "bounce_port", "restore_pending")
+            import sqlite3
+            database = sqlite3.connect(Path(directory) / "operations.sqlite3")
+            try:
+                self.assertEqual(database.execute("SELECT actor, phase FROM operations").fetchone(), ("operator", "restore_pending"))
+            finally:
+                database.close()
+
+    def test_restart_reconciliation_requires_manual_recovery_without_replaying_ios(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(dashboard_module, "OPERATIONS_DB", Path(directory) / "operations.sqlite3"):
+            record_operation("operation-2", "operator", "Switch-A", "Gi1/0/2", "bounce_port", "restore_pending")
+            self.assertEqual(reconcile_interrupted_operations(), 1)
+            operations = recent_operations()
+            self.assertEqual(operations[0]["phase"], "recovery_required")
+            self.assertIn("Do not retry automatically", operations[0]["detail"])
+            import sqlite3
+            database = sqlite3.connect(Path(directory) / "operations.sqlite3")
+            try:
+                self.assertEqual(database.execute("SELECT phase FROM operation_events ORDER BY id DESC LIMIT 1").fetchone(), ("recovery_required",))
+            finally:
+                database.close()
 
     def test_legacy_cisco_kex_is_available_but_group1_is_not(self):
         left, right = socket.socketpair()

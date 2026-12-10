@@ -10,8 +10,13 @@ services:
       # Source this value from state/credentials-encryption-key.env before `docker compose up`.
       # It is intentionally not read from the encrypted state/.env credential blob.
       CREDENTIALS_ENCRYPTION_KEY: ${CREDENTIALS_ENCRYPTION_KEY:-}
+      # Access credentials are bcrypt hashes injected from the protected host environment.
+      CISCO_DASHBOARD_VIEWER_USERNAME: ${CISCO_DASHBOARD_VIEWER_USERNAME:-}
+      CISCO_DASHBOARD_VIEWER_PASSWORD_HASH: ${CISCO_DASHBOARD_VIEWER_PASSWORD_HASH:-}
+      CISCO_DASHBOARD_MAINTAINER_USERNAME: ${CISCO_DASHBOARD_MAINTAINER_USERNAME:-}
+      CISCO_DASHBOARD_MAINTAINER_PASSWORD_HASH: ${CISCO_DASHBOARD_MAINTAINER_PASSWORD_HASH:-}
     ports:
-      - "${CISCO_DASHBOARD_BIND:-0.0.0.0}:${CISCO_DASHBOARD_PORT:-8787}:8787"
+      - "${CISCO_DASHBOARD_BIND:-127.0.0.1}:${CISCO_DASHBOARD_PORT:-8787}:8787"
     volumes:
       # Persistent encrypted credential blobs, Fernet key, inventory, known_hosts, and preference state.
       - ./state:/state
