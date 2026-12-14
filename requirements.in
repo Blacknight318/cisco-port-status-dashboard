@@ -1,6 +1,6 @@
 # Reviewed direct runtime inputs. Regenerate requirements.txt only through a tested dependency update.
 fastapi==0.165.1
-uvicorn==0.55.0
+uvicorn==0.56.0
 # Intentionally held at 3.5.1 pending a tested Paramiko 5.x rollout. Some
 # managed legacy Cisco IOS devices require diffie-hellman-group14-sha1 key
 # exchange. This is distinct from RSA/SHA-1 signatures; keep host-key
