@@ -9,4 +9,4 @@ paramiko==3.5.1
 cryptography==51.0.1
 python-dotenv==1.2.4
 # FastAPI 0.165.x uses the pre-1.46 OpenTelemetry get_logger signature.
-opentelemetry-api==1.45.3
+opentelemetry-api==1.46.1
