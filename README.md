@@ -152,6 +152,17 @@ curl --fail http://127.0.0.1:8788/health
 curl --fail --request POST http://127.0.0.1:8788/api/connect/DEMO-SWITCH
 ```
 
+The demo port cards include expandable, read-only **MAC addresses** and **Link events** sections. They distinguish no observed entries from an unavailable switch response.
+
+Maintenance controls are disabled by default. For a temporary, controlled client presentation, enable them only after restricting the site with Cloudflare Access or another authenticated edge control:
+
+```sh
+export DEMO_MAINTENANCE_ENABLED=true
+docker compose -f docker-compose.demo.yml up --build -d
+```
+
+This exposes the bounce controls to every visitor who can reach the demo because the synthetic stack intentionally has no dashboard login. Actions affect only the mock-switch state, never real infrastructure. Remove the environment variable and recreate `dashboard-demo` after the presentation to restore read-only behavior.
+
 The stack uses two Docker-managed persistent volumes: one for the dashboard's synthetic inventory, host key pin, encrypted credential blobs, and runtime Fernet key; another for the mock's stable host key. The bootstrap container creates those values. The mock SSH service joins only the internal `demo-private` network and does not publish TCP/22. The dashboard also joins a separate edge bridge solely so Docker can publish its loopback-only `127.0.0.1:8788` listener; it retains access to the mock through `demo-private`. For public hosting, keep the mock private, put only the dashboard behind an HTTPS reverse proxy, add rate limiting, and prominently label the site as a simulation. Do not export the demo volumes or reuse their synthetic material in production.
 
 The dashboard sends a restrictive same-origin Content Security Policy, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, a strict referrer policy, and a permissions policy. Public OpenAPI, Swagger, and ReDoc endpoints are disabled. Keep the public `/api/` rate limit at the proxy/CDN layer because the demo intentionally has no web login and its collection endpoint initiates a simulated SSH session.
@@ -170,7 +181,7 @@ To update an existing demo installation without deleting its synthetic state:
 cd /opt/cisco-demo/app
 git status --short
 git fetch --tags origin
-git checkout --detach v0.10.5
+git checkout --detach <release-tag>
 docker compose -f docker-compose.demo.yml config -q
 docker compose -f docker-compose.demo.yml up --build -d --remove-orphans
 ```
