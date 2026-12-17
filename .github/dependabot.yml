@@ -7,6 +7,14 @@ updates:
       interval: "weekly"
       day: "monday"
     open-pull-requests-limit: 3
+    # These are coupled to the reviewed fully pinned closure. Updating any one
+    # in isolation can remove Starlette TestClient's httpx closure or break the
+    # FastAPI OpenTelemetry compatibility hold. Update them together with a
+    # regenerated requirements.txt and the full CI matrix.
+    ignore:
+      - dependency-name: "fastapi"
+      - dependency-name: "uvicorn"
+      - dependency-name: "opentelemetry-api"
 
   - package-ecosystem: "github-actions"
     directory: "/"
