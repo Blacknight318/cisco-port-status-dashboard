@@ -6,7 +6,7 @@ uvicorn==0.55.0
 # Required by Starlette's TestClient, which is used by the FastAPI API tests.
 # Keep this a direct input so dependency-update tooling does not drop it from
 # the resolved closure.
-httpx==0.28.1
+httpx==0.29.0
 # Intentionally held at 3.5.1 pending a tested Paramiko 5.x rollout. Some
 # managed legacy Cisco IOS devices require diffie-hellman-group14-sha1 key
 # exchange. This is distinct from RSA/SHA-1 signatures; keep host-key
