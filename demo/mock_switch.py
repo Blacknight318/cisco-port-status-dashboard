@@ -48,6 +48,16 @@ class DemoState:
         ))
 
     @staticmethod
+    def trunks() -> str:
+        return "\n".join((
+            "Port        Mode             Encapsulation  Status        Native vlan",
+            "Gi1/0/1    on               802.1q         trunking      10",
+            "",
+            "Port        Vlans allowed on trunk",
+            "Gi1/0/1    10,20,30,40,50",
+        ))
+
+    @staticmethod
     def mac_table() -> str:
         return "\n".join((
             "          Mac Address Table",
@@ -171,6 +181,8 @@ def serve_channel(channel: paramiko.Channel, state: DemoState) -> None:
                 output = state.status()
             elif command == "show interfaces description":
                 output = state.descriptions()
+            elif command == "show interfaces trunk":
+                output = state.trunks()
             elif command == "show mac address-table":
                 output = state.mac_table()
             elif command == "show logging | include %LINK-|%LINEPROTO-":

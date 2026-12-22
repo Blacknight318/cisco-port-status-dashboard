@@ -30,6 +30,7 @@ from app import (
     parse_link_events,
     parse_mac_address_table,
     parse_power_inline,
+    parse_trunk_native_vlans,
     DEPLOYMENT_LABEL,
     RESPONSE_SECURITY_HEADERS,
     valid_interface_name,
@@ -75,6 +76,14 @@ Gi1/0/1  auto   on         6.3     Ieee PD             3     30.0
 Gi1/0/2  auto   off        0.0     n/a                 n/a   30.0
 Gi1/0/3  never  off        0.0     n/a                 n/a   30.0
 '''
+TRUNK_OUTPUT = '''\
+Port        Mode             Encapsulation  Status        Native vlan
+Gi1/0/1    on               802.1q         trunking      10
+Gi1/0/2    desirable        802.1q         trunking      99
+
+Port        Vlans allowed on trunk
+Gi1/0/1    10,20,30
+'''
 
 
 class ParserTests(unittest.TestCase):
@@ -111,6 +120,12 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(power["Gi1/0/1"].watts, 6.3)
         self.assertEqual(power["Gi1/0/1"].oper, "on")
         self.assertEqual(power["Gi1/0/3"].admin, "never")
+
+    def test_trunk_native_vlans(self):
+        self.assertEqual(
+            parse_trunk_native_vlans(TRUNK_OUTPUT),
+            {"Gi1/0/1": "10", "Gi1/0/2": "99"},
+        )
 
     def test_fixed_maintenance_commands_only(self):
         self.assertEqual(command_sequence("Gi1/0/7", "bounce_port"), ("configure terminal", "interface Gi1/0/7", "shutdown", "no shutdown"))

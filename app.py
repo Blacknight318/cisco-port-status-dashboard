@@ -68,7 +68,7 @@ def valid_interface_name(value: str) -> bool:
 
 PROMPT_RE = re.compile(r"^[^\r\n]+[>#]\s*$")
 PRIVILEGED_PROMPT_RE = re.compile(r"^[^\r\n]+#\s*$")
-READ_COMMANDS = ("show interfaces status", "show interfaces description", "show mac address-table", "show logging | include %LINK-|%LINEPROTO-", "show power inline")
+READ_COMMANDS = ("show interfaces status", "show interfaces description", "show interfaces trunk", "show mac address-table", "show logging | include %LINK-|%LINEPROTO-", "show power inline")
 DEVICE_LOCKS: dict[str, threading.Lock] = {}
 DEVICE_LOCKS_GUARD = threading.Lock()
 AUTH = HTTPBasic(auto_error=False)
@@ -170,6 +170,7 @@ class Port(BaseModel):
     status: str
     category: Literal["active", "disconnected", "disabled", "error", "unknown"]
     vlan: str = ""
+    native_vlan: str = ""
     duplex: str = ""
     speed: str = ""
     media_type: str = ""
@@ -437,6 +438,20 @@ def parse_descriptions(output: str) -> dict[str, str]:
     return result
 
 
+def parse_trunk_native_vlans(output: str) -> dict[str, str]:
+    """Return native VLANs from the IOS ``show interfaces trunk`` summary."""
+    result: dict[str, str] = {}
+    pattern = re.compile(
+        r"^\s*(?P<interface>\S+)\s+\S+\s+\S+\s+trunking\s+(?P<native_vlan>\S+)\s*$",
+        re.I,
+    )
+    for line in output.splitlines():
+        match = pattern.match(line)
+        if match and valid_interface_name(match.group("interface")):
+            result[canonical_interface(match.group("interface"))] = match.group("native_vlan")
+    return result
+
+
 def parse_mac_address_table(output: str) -> dict[str, list[MacAddress]]:
     result: dict[str, list[MacAddress]] = {}
     pattern = re.compile(r"^\s*(?P<vlan>\S+)\s+(?P<mac>(?:[0-9A-Fa-f]{4}[.:]){2}[0-9A-Fa-f]{4})\s+(?P<kind>\S+)\s+(?P<interfaces>\S+)\s*$")
@@ -603,17 +618,18 @@ def connect(device_name: str, _: str = Depends(authenticated_role)) -> dict:
         raise
     except (paramiko.AuthenticationException, paramiko.SSHException, OSError, EOFError, TimeoutError, PermissionError) as exc:
         raise HTTPException(502, "SSH collection failed. Verify host-key enrollment, credentials, privilege, and connectivity.") from exc
-    sections = {"interfaces": section_valid(output[READ_COMMANDS[0]], "Status"), "descriptions": section_valid(output[READ_COMMANDS[1]], "Protocol"), "mac_addresses": section_valid(output[READ_COMMANDS[2]], "Mac Address Table"), "link_events": "% invalid input" not in output[READ_COMMANDS[3]].lower(), "poe": section_valid(output[READ_COMMANDS[4]], "Power")}
+    sections = {"interfaces": section_valid(output[READ_COMMANDS[0]], "Status"), "descriptions": section_valid(output[READ_COMMANDS[1]], "Protocol"), "trunks": section_valid(output[READ_COMMANDS[2]], "Native vlan"), "mac_addresses": section_valid(output[READ_COMMANDS[3]], "Mac Address Table"), "link_events": "% invalid input" not in output[READ_COMMANDS[4]].lower(), "poe": section_valid(output[READ_COMMANDS[5]], "Power")}
     if not sections["interfaces"]:
         raise HTTPException(502, "Switch returned an invalid interface-status response.")
     ports = parse_interface_status(output[READ_COMMANDS[0]])
     desc = parse_descriptions(output[READ_COMMANDS[1]]) if sections["descriptions"] else {}
-    macs = parse_mac_address_table(output[READ_COMMANDS[2]]) if sections["mac_addresses"] else {}
-    events = parse_link_events(output[READ_COMMANDS[3]]) if sections["link_events"] else {}
-    poe = parse_power_inline(output[READ_COMMANDS[4]]) if sections["poe"] else {}
+    trunks = parse_trunk_native_vlans(output[READ_COMMANDS[2]]) if sections["trunks"] else {}
+    macs = parse_mac_address_table(output[READ_COMMANDS[3]]) if sections["mac_addresses"] else {}
+    events = parse_link_events(output[READ_COMMANDS[4]]) if sections["link_events"] else {}
+    poe = parse_power_inline(output[READ_COMMANDS[5]]) if sections["poe"] else {}
     for port in ports:
         key = canonical_interface(port.interface)
-        port.description, port.mac_addresses, port.link_events = desc.get(key, ""), macs.get(key, []), events.get(key, [])
+        port.description, port.native_vlan, port.mac_addresses, port.link_events = desc.get(key, ""), trunks.get(key, ""), macs.get(key, []), events.get(key, [])
         power = poe.get(key)
         port.poe = power if power and power.admin not in {"never", "off", "disabled"} and power.watts > 0 else None
     counts = {category: sum(item.category == category for item in ports) for category in ("active", "disconnected", "disabled", "error", "unknown")}

@@ -62,6 +62,8 @@ class DemoMockSwitchTests(unittest.TestCase):
         status = self.command("show interfaces status")
         self.assertIn("Gi1/0/3  Lobby camera", status)
         self.assertIn("connected", status)
+        self.assertIn("Native vlan", self.command("show interfaces trunk"))
+        self.assertIn("Gi1/0/1    on", self.command("show interfaces trunk"))
         self.assertIn("00aa.11bb.3303", self.command("show mac address-table"))
         self.assertIn("%LINK-3-UPDOWN", self.command("show logging | include %LINK-|%LINEPROTO-"))
         self.assertIn("IP Camera", self.command("show power inline"))
